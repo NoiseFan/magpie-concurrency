@@ -18,7 +18,9 @@ export function useDashboard(endpoint: string) {
   const updated = shallowRef<Date | null>(null)
 
   let nextCapacity = 0
-  let visible = true
+  const pageVisible = shallowRef(!document.hidden)
+  let hostVisible = true
+  let capacityRequest: AbortController | undefined
   let stopPolling: (() => void) | undefined
   let expiryTimer: number | undefined
 
@@ -59,10 +61,35 @@ export function useDashboard(endpoint: string) {
     nextCapacity = Date.now() + (capacity.value ? 60_000 : 10_000)
   }
 
+  function cancelCapacity() {
+    capacityRequest?.abort()
+    capacityRequest = undefined
+  }
+
+  // Account settings may change in Providers while request polling is paused.
+  async function refreshCapacity() {
+    if (capacityRequest || Date.now() < nextCapacity)
+      return
+    const request = new AbortController()
+    capacityRequest = request
+    try {
+      const accounts = await readAccounts(`${endpoint}/accounts`, request.signal)
+      if (!request.signal.aborted)
+        updateCapacity(accounts)
+    }
+    catch {
+      if (!request.signal.aborted)
+        updateCapacity(null)
+    }
+    finally {
+      if (capacityRequest === request)
+        capacityRequest = undefined
+    }
+  }
+
   function startPolling() {
     const session = new AbortController()
     let pollTimer: number | undefined
-    let capacityPending = false
     let usagePending = false
     let nextUsage = 0
 
@@ -95,25 +122,6 @@ export function useDashboard(endpoint: string) {
       }
       finally {
         usagePending = false
-      }
-    }
-
-    // Each account lookup runs the Magpie CLI. Keep it off the one-second polling path.
-    async function refreshCapacity() {
-      if (capacityPending || Date.now() < nextCapacity)
-        return
-      capacityPending = true
-      try {
-        const accounts = await readAccounts(`${endpoint}/accounts`, session.signal)
-        if (!session.signal.aborted)
-          updateCapacity(accounts)
-      }
-      catch {
-        if (!session.signal.aborted)
-          updateCapacity(null)
-      }
-      finally {
-        capacityPending = false
       }
     }
 
@@ -151,13 +159,23 @@ export function useDashboard(endpoint: string) {
   }
 
   function sync() {
-    const shouldPoll = !settingsOpen.value && !paused.value && visible && !document.hidden
-    if (shouldPoll) {
+    const visible = hostVisible && !document.hidden
+    const returning = visible && !pageVisible.value
+    pageVisible.value = visible
+    const monitoring = visible && !settingsOpen.value
+    if (monitoring && !paused.value) {
       stopPolling ??= startPolling()
     }
     else {
       stopPolling?.()
       stopPolling = undefined
+    }
+    if (!monitoring) {
+      cancelCapacity()
+    }
+    else if (returning) {
+      nextCapacity = 0
+      void refreshCapacity()
     }
   }
 
@@ -187,7 +205,7 @@ export function useDashboard(endpoint: string) {
     if (data.event === 'theme' && typeof data.data?.dark === 'boolean')
       setTheme(data.data.dark)
     if (data.event === 'visibility' && typeof data.data?.visible === 'boolean') {
-      visible = data.data.visible
+      hostVisible = data.data.visible
       sync()
     }
   }
@@ -202,10 +220,12 @@ export function useDashboard(endpoint: string) {
     window.removeEventListener('message', onHostMessage)
     document.removeEventListener('visibilitychange', sync)
     stopPolling?.()
+    cancelCapacity()
     window.clearTimeout(expiryTimer)
   })
 
   return {
+    pageVisible,
     capacity,
     settingsOpen,
     showSettings,

@@ -168,16 +168,17 @@ describe('dashboard', () => {
     await vi.advanceTimersByTimeAsync(2000)
     expect(read).toHaveBeenCalledOnce()
     message('visibility', { visible: true })
-    expect(read).toHaveBeenCalledTimes(2)
+    expect(read.mock.calls.map(([url]) => url)).toEqual([endpoint, endpoint, `${endpoint}/accounts`])
     message('theme', { dark: true })
     expect(document.documentElement.dataset.theme).toBe('dark')
 
     app?.unmount()
     app = undefined
     expect(read.mock.calls[1]?.[1]?.signal?.aborted).toBe(true)
+    expect(read.mock.calls[2]?.[1]?.signal?.aborted).toBe(true)
     message('visibility', { visible: true })
     await vi.advanceTimersByTimeAsync(2000)
-    expect(read).toHaveBeenCalledTimes(2)
+    expect(read).toHaveBeenCalledTimes(3)
   })
 
   it('polls each second and recovers from an outage', async () => {
@@ -269,6 +270,139 @@ describe('dashboard', () => {
     accounts = []
     await vi.advanceTimersByTimeAsync(10000)
     expect(text('#maximum')).toBe('0')
+  })
+
+  it('reads fresh provider limits on return without waiting for the one-minute cache', async () => {
+    mount()
+    await settled()
+    expect(text('#maximum')).toBe('4')
+    message('visibility', { visible: false })
+    const changed = {
+      ...account,
+      current: { inherited: true, limit: 2 },
+    }
+    read.mockImplementation(async (path) => {
+      if (path === `${endpoint}/accounts`)
+        return Response.json([changed])
+      return Response.json(idle)
+    })
+    message('visibility', { visible: true })
+    message('visibility', { visible: true })
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(text('#maximum')).toBe('2')
+    expect(read.mock.calls.filter(([path]) => path === `${endpoint}/accounts`)).toHaveLength(2)
+  })
+
+  it('rechecks limits after document and host visibility return together while monitoring stays paused', async () => {
+    mount()
+    await settled()
+    toggle()
+    read.mockClear()
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    message('visibility', { visible: false })
+    message('visibility', { visible: true })
+    expect(read).not.toHaveBeenCalled()
+    read.mockResolvedValueOnce(Response.json([
+      account,
+      { ...account, pin: 'demo/b' },
+    ]))
+    hidden.mockReturnValue(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(text('#maximum')).toBe('8')
+    expect(text('#status')).toBe('已暂停')
+    expect(read).toHaveBeenCalledOnce()
+    expect(read.mock.calls[0][0]).toBe(`${endpoint}/accounts`)
+  })
+
+  it('ignores the old provider read when it arrives after a more recent return', async () => {
+    mount()
+    await settled()
+    toggle()
+    let finish!: (response: Response) => void
+    read.mockReturnValueOnce(new Promise<Response>((resolve) => {
+      finish = resolve
+    }))
+    message('visibility', { visible: false })
+    message('visibility', { visible: true })
+    const oldSignal = read.mock.lastCall?.[1]?.signal
+    message('visibility', { visible: false })
+    expect(oldSignal?.aborted).toBe(true)
+    read.mockResolvedValueOnce(Response.json([
+      {
+        ...account,
+        current: { inherited: false, limit: 2 },
+      },
+    ]))
+    message('visibility', { visible: true })
+    await settled()
+    finish(Response.json([account]))
+    await settled()
+    expect(text('#maximum')).toBe('2')
+  })
+
+  it('refreshes an open settings page on return, preserving only unsaved drafts', async () => {
+    await openSettings([
+      account,
+      { ...account, pin: 'demo/5678' },
+    ])
+    await enter('7')
+    message('visibility', { visible: false })
+    await settled()
+    read.mockResolvedValueOnce(Response.json([
+      {
+        ...account,
+        current: { inherited: false, limit: 2 },
+      },
+      {
+        ...account,
+        pin: 'demo/9012',
+        current: { inherited: false, limit: 3 },
+      },
+    ]))
+    message('visibility', { visible: true })
+    await settled()
+    expect([
+      ...root.querySelectorAll('input'),
+    ].map(i => i.value)).toEqual(['7', '3'])
+    expect(text('.limit strong')).toBe('2')
+    expect(text('.accounts')).not.toContain('5678')
+    button('.heading button').click()
+    await settled()
+    expect(text('#maximum')).toBe('5')
+    expect(text('#status')).toBe('已暂停')
+  })
+
+  it('waits for a pending save before reloading the settings on return', async () => {
+    await openSettings([account])
+    await enter('6')
+    let finish!: (response: Response) => void
+    read.mockClear().mockReturnValueOnce(new Promise<Response>((resolve) => {
+      finish = resolve
+    }))
+    button('.edit button').click()
+    await nextTick()
+    message('visibility', { visible: false })
+    await nextTick()
+    message('visibility', { visible: true })
+    await settled()
+    expect(read).toHaveBeenCalledOnce()
+    const saved = {
+      ...account,
+      current: { inherited: false, limit: 6 },
+    }
+    read.mockResolvedValueOnce(Response.json([
+      saved,
+      { ...account, pin: 'demo/other' },
+    ]))
+    finish(Response.json(saved))
+    await settled()
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(root.querySelectorAll('.account')).toHaveLength(2)
+    button('.heading button').click()
+    await settled()
+    expect(text('#maximum')).toBe('10')
   })
 
   it('updates the total on return from settings even while paused, ignoring unsaved edits', async () => {

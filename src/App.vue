@@ -8,7 +8,7 @@ import { useDashboard } from './composables/useDashboard'
 import { EMPTY_VALUE } from './dashboard'
 
 const props = defineProps<{ endpoint: string }>()
-const { paused, status, capacity, snapshot, usage, samples, finished, updated, togglePaused, settingsOpen, showSettings } = useDashboard(props.endpoint)
+const { paused, status, capacity, snapshot, usage, samples, finished, updated, togglePaused, settingsOpen, pageVisible, showSettings } = useDashboard(props.endpoint)
 
 const clock = new Intl.DateTimeFormat('zh-CN', { timeStyle: 'medium', hourCycle: 'h23' })
 const messages = {
@@ -23,6 +23,7 @@ const rateWait = computed(() => snapshot.value?.active.filter(row => row.phase =
   <AccountSettings
     v-if="settingsOpen"
     :endpoint="`${endpoint}/accounts`"
+    :visible="pageVisible"
     @back="showSettings(false, $event)"
   />
   <main v-else class="dashboard">

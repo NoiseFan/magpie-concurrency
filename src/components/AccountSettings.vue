@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import type { AccountRow } from '@/server/types'
-import { computed, ref as deepRef, onMounted, onUnmounted, shallowRef } from 'vue'
+import { computed, ref as deepRef, onUnmounted, shallowRef, watch } from 'vue'
 import { readAccounts } from '@/dashboard'
 
-const props = defineProps<{ endpoint: string }>()
+const props = defineProps<{ endpoint: string, visible: boolean }>()
 const emit = defineEmits<{ back: [accounts: AccountRow[] | null] }>()
 const rows = deepRef<ReturnType<typeof editor>[]>([])
 const loading = shallowRef(true)
@@ -47,16 +47,31 @@ function valid(value: string) {
   return value === '' || (/^\d+$/.test(value) && Number(value) <= 1000)
 }
 
-async function load() {
+// Returning from Providers must update enabled accounts and inherited limits.
+// Keep local edits, but never use an unsaved draft as the effective limit.
+async function load(signal: AbortSignal) {
+  loading.value = true
+  failed.value = false
   try {
-    const accounts = await readAccounts(props.endpoint, controller.signal)
-    rows.value = accounts.map(editor)
+    const accounts = await readAccounts(props.endpoint, signal)
+    if (signal.aborted)
+      return
+    const drafts = new Map(rows.value.filter(row => row.draft !== row.value)
+      .map(row => [row.pin, row.draft]))
+    rows.value = accounts.map((account) => {
+      const row = editor(account)
+      row.draft = drafts.get(row.pin) ?? row.value
+      return row
+    })
+    removed.value = ''
   }
   catch {
-    failed.value = true
+    if (!signal.aborted)
+      failed.value = true
   }
   finally {
-    loading.value = false
+    if (!signal.aborted)
+      loading.value = false
   }
 }
 
@@ -105,7 +120,17 @@ async function save(row: ReturnType<typeof editor>) {
   }
 }
 
-onMounted(load)
+watch(() => props.visible, (visible, _, onCleanup) => {
+  if (!visible)
+    return
+  const request = new AbortController()
+  onCleanup(() => request.abort())
+  const refresh = () => void load(request.signal)
+  if (saving.value)
+    onCleanup(watch(saving, refresh, { once: true }))
+  else
+    refresh()
+}, { immediate: true })
 onUnmounted(() => controller.abort())
 </script>
 
