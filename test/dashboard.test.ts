@@ -30,6 +30,14 @@ describe('dashboard', () => {
   const toggle = () => root.querySelector<HTMLButtonElement>('#pause')?.click()
   const settled = () => vi.advanceTimersByTimeAsync(0)
 
+  const account = {
+    provider: 'Demo',
+    kind: 'account',
+    label: 'Example',
+    pin: 'demo/1234',
+    current: { inherited: true, limit: 4 },
+  }
+
   function mount() {
     app = createApp(Dashboard, { endpoint })
     app.mount(root)
@@ -48,6 +56,8 @@ describe('dashboard', () => {
     read.mockReset().mockImplementation(async (path) => {
       if (path === endpoint)
         return Response.json(idle)
+      if (path === `${endpoint}/accounts`)
+        return Response.json([account])
       return Response.json({ ttftMs: 1250, tpotMs: 17.5, tokens: 1310 })
     })
     document.body.append(root)
@@ -103,8 +113,17 @@ describe('dashboard', () => {
     expect(text('#status')).toBe('正在连接')
     expect(read.mock.calls[0]?.[0]).toBe(endpoint)
     await settled()
-    expect(text('#status')).toBe('每秒刷新')
-    expect(text('#total')).toBe('3')
+    expect(text('#status')).toBe('实时刷新')
+    expect(root.querySelector('main > header + section.overview')).toBeTruthy()
+    const toolbar = root.querySelectorAll('header b, header #status, header .formula, header button')
+    expect(Array.from(toolbar, el => el.id || el.className)).toEqual([
+      'maximum',
+      'status',
+      'formula',
+      'settings',
+      'pause',
+    ])
+    expect(text('.request-count')).toBe('最大 4 个请求')
     expect(text('#processing')).toBe('2')
     expect(text('#waiting')).toBe('1')
     expect(text('.caption')).toContain('处理峰值 2')
@@ -122,7 +141,7 @@ describe('dashboard', () => {
 
     await vi.advanceTimersByTimeAsync(900)
     expect(root.querySelector('.finished')).toBeNull()
-    expect(text('#total')).toBe('3')
+    expect(text('#processing')).toBe('2')
   })
 
   it('pauses, honors host visibility and theme, and cleans up on unmount', async () => {
@@ -142,7 +161,7 @@ describe('dashboard', () => {
     expect(read.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
     resolve(Response.json(idle))
     await settled()
-    expect(text('#total')).toBe('\u2014')
+    expect(text('#processing')).toBe('\u2014')
 
     message('visibility', { visible: false })
     toggle()
@@ -165,11 +184,13 @@ describe('dashboard', () => {
     read.mockImplementation(async (path) => {
       if (path === endpoint)
         return Response.json(idle)
+      if (path === `${endpoint}/accounts`)
+        return Response.json([account])
       return Response.json({ ttftMs: null, tpotMs: null, tokens: 0 })
     })
     mount()
     await settled()
-    expect(text('#status')).toBe('每秒刷新')
+    expect(text('#status')).toBe('实时刷新')
     expect(text('#empty')).toBe('当前没有请求')
     expect(text('#tokens')).toBe('0')
 
@@ -178,15 +199,181 @@ describe('dashboard', () => {
     read.mockResolvedValueOnce(new Response(null, { status: 503 }))
     await vi.advanceTimersByTimeAsync(1)
     expect(text('#status')).toBe('连接中断')
-    expect(text('#total')).toBe('\u2014')
+    expect(text('#processing')).toBe('\u2014')
     expect(text('#tokens')).toBe('\u2014')
     expect(text('#error')).toContain('正在自动重试')
 
     await vi.advanceTimersByTimeAsync(1000)
-    expect(text('#status')).toBe('每秒刷新')
-    expect(text('#total')).toBe('0')
+    expect(text('#status')).toBe('实时刷新')
+    expect(text('#processing')).toBe('0')
     expect(root.querySelector('#error')).toBeNull()
     expect(read.mock.calls.filter(([url]) => url === endpoint)).toHaveLength(3)
     expect(read.mock.calls.filter(([url]) => url === `${endpoint}/today`)).toHaveLength(1)
+  })
+
+  const button = (selector: string) => root.querySelector<HTMLButtonElement>(selector)!
+  const enter = async (value: string) => {
+    const input = root.querySelector<HTMLInputElement>('.edit input')!
+    input.value = value
+    input.dispatchEvent(new Event('input'))
+    await nextTick()
+  }
+
+  it('sums finite account limits and avoids per-second CLI reads', async () => {
+    let accounts: unknown[] = [
+      account,
+      {
+        ...account,
+        pin: 'demo/5678',
+        current: { inherited: false, limit: 3 },
+      },
+    ]
+    const unlimited = {
+      ...account,
+      pin: 'demo/9012',
+      current: { inherited: true, limit: 0 },
+    }
+    read.mockImplementation(async (path) => {
+      if (path === `${endpoint}/accounts`)
+        return Response.json(accounts)
+      if (path === endpoint) {
+        return Response.json({
+          ...idle,
+          requests: 2,
+          processing: 1,
+          waiting: 1,
+        })
+      }
+      return Response.json({ ttftMs: null, tpotMs: null, tokens: 0 })
+    })
+    mount()
+    await settled()
+    expect(text('#processing')).toBe('1')
+    expect(text('#maximum')).toBe('7')
+    accounts.push(unlimited)
+    await vi.advanceTimersByTimeAsync(59000)
+    expect(read.mock.calls.filter(([url]) => url === `${endpoint}/accounts`)).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(text('#maximum')).toBe('7')
+    expect(text('.request-count')).toBe('最大 7 个请求')
+    accounts = [unlimited]
+    await vi.advanceTimersByTimeAsync(60000)
+    expect(text('.request-count')).toContain('并发不限')
+    accounts = [
+      account,
+      { ...unlimited, current: null },
+    ]
+    await vi.advanceTimersByTimeAsync(60000)
+    expect(text('#maximum')).toBe('\u2014')
+    expect(text('#status')).toBe('实时刷新')
+    accounts = []
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(text('#maximum')).toBe('0')
+  })
+
+  it('updates the total on return from settings even while paused, ignoring unsaved edits', async () => {
+    mount()
+    await settled()
+    expect(text('#maximum')).toBe('4')
+    toggle()
+    button('#settings').click()
+    await settled()
+    await enter('6')
+    read.mockResolvedValueOnce(Response.json({
+      ...account,
+      current: { inherited: false, limit: 6 },
+    }))
+    button('.edit button').click()
+    await settled()
+    await enter('12')
+    button('.heading button').click()
+    await settled()
+    expect(text('#maximum')).toBe('6')
+    expect(text('#status')).toBe('已暂停')
+  })
+
+  it('loads settings on demand, saves one override, restores the default and resumes polling', async () => {
+    mount()
+    await settled()
+    expect(read.mock.calls).toHaveLength(3)
+    read.mockResolvedValueOnce(Response.json([account]))
+    button('#settings').click()
+    await settled()
+    expect(read.mock.lastCall?.[0]).toBe(`${endpoint}/accounts`)
+    expect(text('.limit strong')).toBe('4')
+    expect(text('.limit small')).toBe('沿用供应商')
+    expect(button('.edit button').disabled).toBe(true)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(read.mock.calls).toHaveLength(4)
+
+    for (const value of ['-1', '1.5', '2e1', '1001']) {
+      await enter(value)
+      expect(text('[role=alert]')).toContain('0 到 1000')
+      expect(button('.edit button').disabled).toBe(true)
+    }
+    await enter('0')
+    read.mockResolvedValueOnce(Response.json({
+      ...account,
+      current: { inherited: false, limit: 0 },
+    }))
+    button('.edit button').click()
+    button('.edit button').click()
+    await settled()
+    expect(read.mock.calls).toHaveLength(5)
+    expect(read.mock.lastCall?.[1]).toMatchObject({
+      method: 'POST',
+      body: JSON.stringify({ pin: account.pin, limit: 0 }),
+    })
+    expect(text('.limit strong')).toBe('不限')
+    expect(text('.limit small')).toBe('单独设置')
+    expect(text('[role=status]')).toBe('已保存')
+
+    await enter('')
+    read.mockResolvedValueOnce(Response.json(account))
+    button('.edit button').click()
+    await settled()
+    expect(read.mock.lastCall?.[1]?.body).toBe(JSON.stringify({ pin: account.pin, limit: null }))
+    expect(text('.limit strong')).toBe('4')
+    button('.heading button').click()
+    await settled()
+    expect(text('#status')).toBe('实时刷新')
+    expect(read.mock.calls.filter(([url]) => url === endpoint)).toHaveLength(2)
+  })
+
+  it('handles empty and unavailable accounts and preserves a manual pause on return', async () => {
+    mount()
+    await settled()
+    toggle()
+    read.mockResolvedValueOnce(Response.json([]))
+    button('#settings').click()
+    await settled()
+    expect(text('.notice')).toContain('暂无已启用')
+    expect(root.querySelector('.account-toolbar button')).toBeNull()
+    read.mockResolvedValueOnce(new Response(null, { status: 503 }))
+    button('.heading button').click()
+    await nextTick()
+    button('#settings').click()
+    await settled()
+    expect(text('[role=alert]')).toContain('无法读取账号')
+    read.mockResolvedValueOnce(Response.json([
+      account,
+      { ...account, pin: 'demo/5678', current: null },
+    ]))
+    button('.heading button').click()
+    await nextTick()
+    button('#settings').click()
+    await settled()
+    expect(text('.unavailable')).toContain('无法读取并发上限')
+    expect(root.querySelectorAll('.edit input')).toHaveLength(1)
+    await enter('2')
+    read.mockResolvedValueOnce(new Response(null, { status: 404 }))
+    button('.edit button').click()
+    await settled()
+    expect(text('.account [role=alert]')).toContain('停用或移除')
+    expect(text('.limit strong')).toBe('4')
+    button('.heading button').click()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(text('#status')).toBe('已暂停')
+    expect(read.mock.calls.filter(([url]) => url === endpoint)).toHaveLength(1)
   })
 })

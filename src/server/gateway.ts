@@ -13,7 +13,7 @@ interface GatewayUsage {
   decode_out?: unknown
 }
 
-async function read(url: URL): Promise<unknown> {
+export async function read(url: URL): Promise<unknown> {
   const response = await fetch(url, {
     signal: AbortSignal.timeout(2500),
     redirect: 'error',

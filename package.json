@@ -61,8 +61,8 @@
   "magpie": {
     "name": "实时并发",
     "summary": {
-      "zh": "查看网关的实时请求数、排队数量、近一分钟趋势和请求明细。",
-      "en": "Live gateway requests, queue depth, a one-minute trend and active request details."
+      "zh": "查看实时请求、排队数量与近一分钟趋势，设置各账号的并发上限。",
+      "en": "Monitor live requests, queue depth and one-minute trends, and set concurrency limits for each account."
     },
     "page": {
       "title": "实时并发",

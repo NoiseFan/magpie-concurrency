@@ -25,3 +25,16 @@ export interface Usage {
   tpotMs: number | null
   tokens: number
 }
+
+export interface ConcurrencyLimit {
+  limit: number
+  inherited: boolean
+}
+
+export interface AccountRow {
+  pin: string
+  provider: string
+  label: string
+  kind: 'account' | 'key'
+  current: ConcurrencyLimit | null
+}

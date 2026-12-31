@@ -1,19 +1,23 @@
 import type { Sample } from '@/dashboard'
-import type { FinishedRow, Snapshot, Usage } from '@/server/types'
+import type { AccountRow, FinishedRow, Snapshot, Usage } from '@/server/types'
 import { onMounted, onUnmounted, shallowRef } from 'vue'
+import { capacityOf, readAccounts } from '@/dashboard'
 
 type ConnectionState = 'connecting' | 'live' | 'error'
 type ExpiringRow = FinishedRow & { expires: number }
 
 export function useDashboard(endpoint: string) {
   const paused = shallowRef(false)
+  const settingsOpen = shallowRef(false)
   const status = shallowRef<ConnectionState>('connecting')
   const snapshot = shallowRef<Snapshot | null>(null)
+  const capacity = shallowRef<ReturnType<typeof capacityOf>>(null)
   const usage = shallowRef<Usage | null>(null)
   const samples = shallowRef<Sample[]>([])
   const finished = shallowRef<ExpiringRow[]>([])
   const updated = shallowRef<Date | null>(null)
 
+  let nextCapacity = 0
   let visible = true
   let stopPolling: (() => void) | undefined
   let expiryTimer: number | undefined
@@ -50,9 +54,15 @@ export function useDashboard(endpoint: string) {
     else usage.value = null
   }
 
+  function updateCapacity(accounts: AccountRow[] | null) {
+    capacity.value = accounts && capacityOf(accounts)
+    nextCapacity = Date.now() + (capacity.value ? 60_000 : 10_000)
+  }
+
   function startPolling() {
     const session = new AbortController()
     let pollTimer: number | undefined
+    let capacityPending = false
     let usagePending = false
     let nextUsage = 0
 
@@ -88,6 +98,25 @@ export function useDashboard(endpoint: string) {
       }
     }
 
+    // Each account lookup runs the Magpie CLI. Keep it off the one-second polling path.
+    async function refreshCapacity() {
+      if (capacityPending || Date.now() < nextCapacity)
+        return
+      capacityPending = true
+      try {
+        const accounts = await readAccounts(`${endpoint}/accounts`, session.signal)
+        if (!session.signal.aborted)
+          updateCapacity(accounts)
+      }
+      catch {
+        if (!session.signal.aborted)
+          updateCapacity(null)
+      }
+      finally {
+        capacityPending = false
+      }
+    }
+
     async function poll() {
       try {
         const response = await read(endpoint)
@@ -104,6 +133,7 @@ export function useDashboard(endpoint: string) {
           return
         applySnapshot(data, 'live')
         void refreshUsage()
+        void refreshCapacity()
       }
       catch {
         if (!session.signal.aborted)
@@ -121,7 +151,7 @@ export function useDashboard(endpoint: string) {
   }
 
   function sync() {
-    const shouldPoll = !paused.value && visible && !document.hidden
+    const shouldPoll = !settingsOpen.value && !paused.value && visible && !document.hidden
     if (shouldPoll) {
       stopPolling ??= startPolling()
     }
@@ -133,6 +163,16 @@ export function useDashboard(endpoint: string) {
 
   function togglePaused() {
     paused.value = !paused.value
+    sync()
+  }
+
+  function showSettings(open: boolean, accounts?: AccountRow[] | null) {
+    if (accounts !== undefined) {
+      updateCapacity(accounts)
+      if (!accounts)
+        nextCapacity = 0
+    }
+    settingsOpen.value = open
     sync()
   }
 
@@ -166,6 +206,9 @@ export function useDashboard(endpoint: string) {
   })
 
   return {
+    capacity,
+    settingsOpen,
+    showSettings,
     paused,
     status,
     snapshot,
