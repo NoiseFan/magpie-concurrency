@@ -23,7 +23,7 @@
     "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "scripts": {
-    "dev": "pnpm run build && node --input-type=module -e \"import start from './dist/server/index.js'; await start(undefined, { port: 5173 }); console.log('http://127.0.0.1:5173')\"",
+    "dev": "MAGPIE_PREVIEW=1 tsdown",
     "build": "tsdown",
     "lint": "eslint . --cache --max-warnings 0",
     "lint:fix": "eslint . --fix",

@@ -2,6 +2,7 @@ import type { RolldownChunk, TsdownHooks, UserConfig } from 'tsdown'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { env } from 'node:process'
 import { defineConfig } from 'tsdown'
 import vue from 'unplugin-vue/rolldown'
 
@@ -61,10 +62,16 @@ function publish(chunks: RolldownChunk[]) {
 
 export default defineConfig((): UserConfig[] => {
   const builds: RolldownChunk[][] = []
-  const publishWhenReady: TsdownHooks['build:done'] = ({ chunks }) => {
+  const publishWhenReady: TsdownHooks['build:done'] = async ({ chunks }) => {
     builds.push(chunks)
-    if (builds.length === 2)
+    if (builds.length === 2) {
       publish(builds.flat())
+      if (env.MAGPIE_PREVIEW === '1') {
+        const { default: start } = await import('./dist/server/index.js')
+        await start(undefined, { port: 5173 })
+        console.log('http://127.0.0.1:5173')
+      }
+    }
   }
   const shared = {
     outDir: dist,
