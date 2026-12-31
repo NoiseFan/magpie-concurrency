@@ -14,10 +14,9 @@
   ],
   "main": "./dist/server/index.js",
   "files": [
-    "dist/assets",
-    "dist/boot",
-    "dist/index.html",
-    "dist/server/index.js"
+    "README.md",
+    "dist/",
+    "package.json"
   ],
   "engines": {
     "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
