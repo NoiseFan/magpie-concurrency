@@ -3,13 +3,10 @@
   "compilerOptions": {
     "target": "ES2023",
     "lib": ["ES2023"],
-    "rootDir": "./src/server",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "types": ["node"],
-    "allowJs": false,
-    "noEmit": false,
-    "outDir": "./dist/server"
+    "allowJs": false
   },
   "include": ["src/server"]
 }

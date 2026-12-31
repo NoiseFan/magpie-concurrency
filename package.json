@@ -15,14 +15,16 @@
   "main": "./dist/server/index.js",
   "files": [
     "boot",
-    "dist"
+    "dist/assets",
+    "dist/index.html",
+    "dist/server/index.js"
   ],
   "engines": {
     "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "scripts": {
     "dev": "vite",
-    "build": "vue-tsc --noEmit && node scripts/build.mjs",
+    "build": "pnpm run typecheck && node scripts/build.mjs",
     "lint": "eslint . --cache --max-warnings 0",
     "lint:fix": "eslint . --fix",
     "typecheck": "vue-tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
@@ -42,6 +44,7 @@
     "eslint-plugin-sonarjs": "^4.2.3",
     "jsdom": "^31.3.0",
     "simple-git-hooks": "^2.14.0",
+    "tsdown": "^0.23.13",
     "typescript": "~6.0.3",
     "vite": "^8.4.6",
     "vitest": "^5.1.2",
