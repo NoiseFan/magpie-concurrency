@@ -1,3 +1,5 @@
+import type { AccountRow } from './server/types'
+
 export interface Sample {
   now: number
   processing: number
@@ -23,4 +25,28 @@ export function formatNumber(value: number | null, digits: number) {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   }) ?? EMPTY_VALUE
+}
+
+export async function readAccounts(endpoint: string, signal: AbortSignal): Promise<AccountRow[]> {
+  const response = await fetch(endpoint, {
+    cache: 'no-store',
+    credentials: 'omit',
+    signal: AbortSignal.any([
+      signal,
+      AbortSignal.timeout(30000),
+    ]),
+  })
+  if (!response.ok)
+    throw new Error('Account limits unavailable')
+  return response.json()
+}
+
+export function capacityOf(accounts: AccountRow[]) {
+  let limit = 0
+  for (const { current } of accounts) {
+    if (!current)
+      return null
+    limit += current.limit
+  }
+  return { limit, unlimited: accounts.length > 0 && limit === 0 }
 }

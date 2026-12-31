@@ -1,10 +1,11 @@
-import type { Buffer } from 'node:buffer'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
+import { Buffer } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { readdirSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
+import { createAccounts } from './accounts.js'
 import { createSnapshotReader, today } from './gateway.js'
 
 type Asset = [type: string, body: string | Buffer]
@@ -22,6 +23,47 @@ function send(res: ServerResponse, status: number, type: string, body: Asset[1])
   res.end(body)
 }
 
+async function readChange(req: IncomingMessage) {
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of req) {
+    size += chunk.length
+    if (size > 1024)
+      return null
+    chunks.push(chunk)
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+}
+
+async function handleAccounts(req: IncomingMessage, res: ServerResponse, accounts: ReturnType<typeof createAccounts>) {
+  if (req.method === 'OPTIONS') {
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST')
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+    return send(res, 204, 'text/plain', '')
+  }
+  try {
+    if (req.method === 'GET') {
+      const reader = new AbortController()
+      res.once('close', () => reader.abort())
+      const rows = await accounts.list(reader.signal)
+      if (!res.destroyed)
+        send(res, 200, 'application/json', JSON.stringify(rows))
+      return
+    }
+    if (req.method === 'POST') {
+      if (!req.headers.origin || req.headers['content-type'] !== 'application/json')
+        return send(res, 403, 'text/plain', 'Forbidden')
+      const change = await readChange(req).catch(() => null)
+      const result = await accounts.save(change)
+      return send(res, result.status, 'application/json', JSON.stringify(result.row ?? null))
+    }
+  }
+  catch {
+    return send(res, 503, 'text/plain', '暂时无法确认账号并发设置')
+  }
+  return send(res, 405, 'text/plain', 'GET or POST only')
+}
+
 export function createSnapshotRoutes(address: string) {
   const gateway = new URL(`http://${address}/v1/magpie/concurrency`)
   if (!['127.0.0.1', 'localhost', '[::1]'].includes(gateway.hostname)
@@ -33,6 +75,7 @@ export function createSnapshotRoutes(address: string) {
   // Only the served page receives this run's data URL.
   const dataPath = `snapshot/${randomUUID()}`
   const snapshot = createSnapshotReader(gateway)
+  const accounts = createAccounts(gateway)
 
   return {
     renderIndex: (html: string) => html.replace('SNAPSHOT_PATH', dataPath),
@@ -45,9 +88,12 @@ export function createSnapshotRoutes(address: string) {
         return send(res, 403, 'text/plain', 'Forbidden')
       }
       // Both module scripts and API reads from Magpie's sandbox send Origin: null.
-      if (req.headers.origin === 'null')
+      // The index contains the random API path. Never expose it to cross-origin reads.
+      if (req.headers.origin === 'null' && req.url !== '/')
         res.setHeader('Access-Control-Allow-Origin', 'null')
       res.setHeader('Vary', 'Origin')
+      if (req.url === `/${dataPath}/accounts`)
+        return handleAccounts(req, res, accounts)
       if (req.method !== 'GET')
         return send(res, 405, 'text/plain', 'GET only')
 

@@ -1,20 +1,26 @@
 import type { Sample } from '@/dashboard'
-import type { FinishedRow, Snapshot, Usage } from '@/server/types'
+import type { AccountRow, FinishedRow, Snapshot, Usage } from '@/server/types'
 import { onMounted, onUnmounted, shallowRef } from 'vue'
+import { capacityOf, readAccounts } from '@/dashboard'
 
 type ConnectionState = 'connecting' | 'live' | 'error'
 type ExpiringRow = FinishedRow & { expires: number }
 
 export function useDashboard(endpoint: string) {
   const paused = shallowRef(false)
+  const settingsOpen = shallowRef(false)
   const status = shallowRef<ConnectionState>('connecting')
   const snapshot = shallowRef<Snapshot | null>(null)
+  const capacity = shallowRef<ReturnType<typeof capacityOf>>(null)
   const usage = shallowRef<Usage | null>(null)
   const samples = shallowRef<Sample[]>([])
   const finished = shallowRef<ExpiringRow[]>([])
   const updated = shallowRef<Date | null>(null)
 
-  let visible = true
+  let nextCapacity = 0
+  const pageVisible = shallowRef(!document.hidden)
+  let hostVisible = true
+  let capacityRequest: AbortController | undefined
   let stopPolling: (() => void) | undefined
   let expiryTimer: number | undefined
 
@@ -48,6 +54,37 @@ export function useDashboard(endpoint: string) {
     if (data)
       addSample(data)
     else usage.value = null
+  }
+
+  function updateCapacity(accounts: AccountRow[] | null) {
+    capacity.value = accounts && capacityOf(accounts)
+    nextCapacity = Date.now() + (capacity.value ? 60_000 : 10_000)
+  }
+
+  function cancelCapacity() {
+    capacityRequest?.abort()
+    capacityRequest = undefined
+  }
+
+  // Account settings may change in Providers while request polling is paused.
+  async function refreshCapacity() {
+    if (capacityRequest || Date.now() < nextCapacity)
+      return
+    const request = new AbortController()
+    capacityRequest = request
+    try {
+      const accounts = await readAccounts(`${endpoint}/accounts`, request.signal)
+      if (!request.signal.aborted)
+        updateCapacity(accounts)
+    }
+    catch {
+      if (!request.signal.aborted)
+        updateCapacity(null)
+    }
+    finally {
+      if (capacityRequest === request)
+        capacityRequest = undefined
+    }
   }
 
   function startPolling() {
@@ -104,6 +141,7 @@ export function useDashboard(endpoint: string) {
           return
         applySnapshot(data, 'live')
         void refreshUsage()
+        void refreshCapacity()
       }
       catch {
         if (!session.signal.aborted)
@@ -121,18 +159,38 @@ export function useDashboard(endpoint: string) {
   }
 
   function sync() {
-    const shouldPoll = !paused.value && visible && !document.hidden
-    if (shouldPoll) {
+    const visible = hostVisible && !document.hidden
+    const returning = visible && !pageVisible.value
+    pageVisible.value = visible
+    const monitoring = visible && !settingsOpen.value
+    if (monitoring && !paused.value) {
       stopPolling ??= startPolling()
     }
     else {
       stopPolling?.()
       stopPolling = undefined
     }
+    if (!monitoring) {
+      cancelCapacity()
+    }
+    else if (returning) {
+      nextCapacity = 0
+      void refreshCapacity()
+    }
   }
 
   function togglePaused() {
     paused.value = !paused.value
+    sync()
+  }
+
+  function showSettings(open: boolean, accounts?: AccountRow[] | null) {
+    if (accounts !== undefined) {
+      updateCapacity(accounts)
+      if (!accounts)
+        nextCapacity = 0
+    }
+    settingsOpen.value = open
     sync()
   }
 
@@ -147,7 +205,7 @@ export function useDashboard(endpoint: string) {
     if (data.event === 'theme' && typeof data.data?.dark === 'boolean')
       setTheme(data.data.dark)
     if (data.event === 'visibility' && typeof data.data?.visible === 'boolean') {
-      visible = data.data.visible
+      hostVisible = data.data.visible
       sync()
     }
   }
@@ -162,10 +220,15 @@ export function useDashboard(endpoint: string) {
     window.removeEventListener('message', onHostMessage)
     document.removeEventListener('visibilitychange', sync)
     stopPolling?.()
+    cancelCapacity()
     window.clearTimeout(expiryTimer)
   })
 
   return {
+    pageVisible,
+    capacity,
+    settingsOpen,
+    showSettings,
     paused,
     status,
     snapshot,
