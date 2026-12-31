@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
-import { test } from 'node:test'
+import { beforeEach, describe, onTestFinished, test } from 'vitest'
 import { startService } from '../service.js'
 
 async function listen(server) {
@@ -10,39 +10,78 @@ async function listen(server) {
   return server.address().port
 }
 
-test('the page reads only public request details from the current gateway', async t => {
-  let reply
-  let calls = 0
-  let usage
-  let trace = { seq: 1, routes: [] }
-  const gateway = createServer((req, res) => {
-    if (req.url === '/v1/magpie/usage?period=today') return res.end(JSON.stringify(usage))
-    if (req.url === '/v1/magpie/trace') return res.end(JSON.stringify(trace))
-    assert.equal(req.url, '/v1/magpie/concurrency')
-    assert.equal(req.method, 'GET')
-    calls++
-    res.end(JSON.stringify(reply))
+async function startTestService(gateway) {
+  const address = '127.0.0.1:' + await listen(gateway)
+  onTestFinished(() => {
+    gateway.closeAllConnections()
+    gateway.close()
   })
-  const addr = '127.0.0.1:' + await listen(gateway)
-  t.after(() => gateway.close())
   const probe = createServer()
   const port = await listen(probe)
   await new Promise(resolve => probe.close(resolve))
-  const service = await startService(port, addr)
-  t.after(() => service.close())
+  const service = await startService(port, address)
+  onTestFinished(() => {
+    service.closeAllConnections()
+    service.close()
+  })
   const base = 'http://127.0.0.1:' + port
   const page = await (await fetch(base)).text()
   const url = new URL(page.match(/name="snapshot" content="([^"]+)"/)[1], base)
+  return { base, page, url }
+}
+
+describe('the page reads only public request details from the current gateway', () => {
+  let reply
+  let calls
+  let usage
+  let trace
+  let base
+  let page
+  let url
   const read = () => fetch(url, { headers: { Origin: 'null' } })
 
-  await t.test('does not poll until asked and only accepts local page reads', async () => {
+  beforeEach(async () => {
+    calls = 0
+    usage = undefined
+    trace = { seq: 1, routes: [] }
+    const gateway = createServer((req, res) => {
+      if (req.url === '/v1/magpie/usage?period=today') return res.end(JSON.stringify(usage))
+      if (req.url === '/v1/magpie/trace') return res.end(JSON.stringify(trace))
+      assert.equal(req.url, '/v1/magpie/concurrency')
+      assert.equal(req.method, 'GET')
+      calls++
+      res.end(JSON.stringify(reply))
+    })
+    const service = await startTestService(gateway)
+    base = service.base
+    page = service.page
+    url = service.url
+  })
+
+  test('does not poll until asked and only accepts local page reads', async () => {
     assert.equal((await fetch(url, { method: 'POST' })).status, 405)
     assert.equal((await fetch(url, { headers: { Origin: 'https://example.org' } })).status, 403)
     assert.equal((await fetch(base + '/snapshot/invalid')).status, 404)
     assert.equal(calls, 0)
   })
 
-  await t.test('daily metrics use measured samples, count cache once and omit private fields', async () => {
+  test('serves the built dashboard as relative assets usable by sandboxed pages', async () => {
+    const script = page.match(/<script type="module"[^>]* src="([^"]+)"/)[1]
+    const style = page.match(/<link rel="stylesheet"[^>]* href="([^"]+)"/)[1]
+    for (const [path, type] of [[script, 'text/javascript'], [style, 'text/css']]) {
+      assert.ok(path.startsWith('./assets/'))
+      const asset = new URL(path, base)
+      const response = await fetch(asset, { headers: { Origin: 'null' } })
+      assert.equal(response.status, 200)
+      assert.equal(response.headers.get('content-type'), type + '; charset=utf-8')
+      assert.equal(response.headers.get('access-control-allow-origin'), 'null')
+      assert.ok((await response.text()).length > 0)
+      assert.equal((await fetch(asset, { headers: { Origin: 'https://example.org' } })).status, 403)
+    }
+    assert.equal(calls, 0)
+  })
+
+  test('daily metrics use measured samples, count cache once and omit private fields', async () => {
     usage = {
       input: 40, output: 20, reasoning: 5, cache_read: 3200000000, cache_write: 10,
       cache_write_1h: 7, timed: 4, ttft_ms: 5000, decode_ms: 210, decode_out: 12, decode_n: 2,
@@ -53,7 +92,7 @@ test('the page reads only public request details from the current gateway', asyn
     assert.deepEqual(await response.json(), { ttftMs: 1250, tpotMs: 17.5, tokens: 3200000070 })
   })
 
-  await t.test('a day without timings is distinct from missing usage', async () => {
+  test('a day without timings is distinct from missing usage', async () => {
     usage = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
     assert.deepEqual(await (await fetch(url + '/today')).json(), { ttftMs: null, tpotMs: null, tokens: 0 })
     usage = { ...usage, timed: 0, ttft_ms: 0, decode_ms: 10, decode_out: 0 }
@@ -62,7 +101,7 @@ test('the page reads only public request details from the current gateway', asyn
     assert.equal((await fetch(url + '/today')).status, 503)
   })
 
-  await t.test('subtracts the queue once, ignores tool waits and omits account and session data', async () => {
+  test('subtracts the queue once, ignores tool waits and omits account and session data', async () => {
     trace = { seq: 7, now: '2026-12-30T08:00:01Z', routes: [
       { id: 19, time: '2026-12-30T08:00:00.666Z', tries: [{ queued: 100 }], folder: 'private' },
     ] }
@@ -86,7 +125,7 @@ test('the page reads only public request details from the current gateway', asyn
     })
   })
 
-  await t.test('never reports malformed data as idle or a negative count, and recovers', async () => {
+  test('never reports malformed data as idle or a negative count, and recovers', async () => {
     for (reply of [{}, { requests: 0, waiting: 1, active: [] }, { requests: 2, active: [] }]) {
       assert.equal((await read()).status, 503)
     }
@@ -99,7 +138,7 @@ test('rejects non-local gateways before starting a listener', async () => {
   await assert.rejects(startService(34671, 'example.org:3425'), /本机/)
 })
 
-test('SSE catches a whole request between samples and never forwards raw route data', { timeout: 5000 }, async t => {
+test('SSE catches a whole request between samples and never forwards raw route data', { timeout: 5000 }, async () => {
   let events
   let seq = 1
   let reads = 0
@@ -124,21 +163,8 @@ test('SSE catches a whole request between samples and never forwards raw route d
       ],
     }))
   })
-  const address = '127.0.0.1:' + await listen(gateway)
-  const probe = createServer()
-  const port = await listen(probe)
-  await new Promise(resolve => probe.close(resolve))
-  const service = await startService(port, address)
-  t.after(() => {
-    service.closeAllConnections()
-    service.close()
-    gateway.closeAllConnections()
-    gateway.close()
-  })
-  const base = 'http://127.0.0.1:' + port
-  const page = await (await fetch(base)).text()
-  const url = new URL(page.match(/name="snapshot" content="([^"]+)"/)[1] + '/events', base)
-  const response = await fetch(url, { headers: { Origin: 'null' } })
+  const { url } = await startTestService(gateway)
+  const response = await fetch(url + '/events', { headers: { Origin: 'null' } })
   assert.equal(response.headers.get('content-type'), 'text/event-stream')
   assert.equal(response.headers.get('access-control-allow-origin'), 'null')
   const chunks = response.body.pipeThrough(new TextDecoderStream()).getReader()

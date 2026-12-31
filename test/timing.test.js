@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test } from 'vitest'
 import { createMonitor } from '../timing.js'
 
 const time = ms => new Date(1790000000000 + ms).toISOString()

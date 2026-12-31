@@ -36,9 +36,11 @@
 
 ## 安装或卸载
 
-已在 macOS 的 Magpie 0.1.7123 上验证。在插件目录执行以下命令，安装后保留该目录。
+从源码安装时，先在插件目录构建前端，再将该目录添加到 Magpie。安装后保留目录。
 
 ```sh
+pnpm install --frozen-lockfile
+pnpm run build
 /Applications/magpie.app/Contents/MacOS/magpie plugin add "$PWD"
 ```
 
@@ -49,6 +51,18 @@
 ```sh
 /Applications/magpie.app/Contents/MacOS/magpie plugin rm "$PWD"
 ```
+
+## 开发与测试
+
+使用 `package.json` 指定的 Node.js 和 pnpm 版本。
+
+```sh
+pnpm run dev        # 在终端显示的本机地址预览仪表盘
+pnpm run typecheck  # 检查 Vue 和 TypeScript 类型
+pnpm test          # 构建前端并运行 Vitest
+```
+
+Vite 开发服务默认从 `127.0.0.1:3425` 读取 Magpie 数据。网关使用其他本机端口时，可运行 `MAGPIE_ADDR=127.0.0.1:3426 pnpm run dev`。发布包可用 `pnpm pack` 构建，包内包含 `dist/`，Magpie 运行时直接加载构建后的页面。
 
 ## 数据来源
 
