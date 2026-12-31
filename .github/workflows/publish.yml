@@ -5,34 +5,56 @@ on:
     tags:
       - 'v*'
 
-permissions:
-  contents: read
-  id-token: write
-
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      id-token: write
+
   publish:
+    needs: ci
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
 
       - name: Install pnpm
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
 
-      - name: Set up Node.js
+      - name: Set node
         uses: actions/setup-node@v7
         with:
           node-version: lts/*
           registry-url: https://registry.npmjs.org/
+          cache: pnpm
 
-      - name: Verify release version
-        run: test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"
-
-      - name: Install dependencies
+      - name: Install
         run: pnpm install --frozen-lockfile
 
-      - name: Publish package
-        run: npm publish --access public --tag "$NPM_DIST_TAG"
+      - name: Publish package with npm OIDC
+        run: npm publish --tag "$NPM_DIST_TAG"
         env:
           NPM_DIST_TAG: ${{ contains(github.ref_name, '-') && 'next' || 'latest' }}
+
+  release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          package-manager-cache: false
+
+      - name: Create GitHub release
+        run: npx genereleaselog
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
