@@ -2,6 +2,10 @@
 
 在 Magpie 里查看正在处理和排队的请求，跟踪最近 60 秒的并发变化，以及今天的响应速度和 Token 用量。
 
+如果这个插件对你有帮助，欢迎给 [NoiseFan/magpie-concurrency](https://github.com/NoiseFan/magpie-concurrency) 点个 Star。
+
+![Magpie 实时并发界面预览](https://raw.githubusercontent.com/NoiseFan/magpie-concurrency/main/docs/example.png)
+
 ## 安装
 
 插件发布到 npm 后，在终端执行以下命令。macOS 上如果找不到 `magpie` 命令，可以使用 `/Applications/magpie.app/Contents/MacOS/magpie`。
