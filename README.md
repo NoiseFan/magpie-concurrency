@@ -20,15 +20,15 @@
 | 平均 TPOT | 每个输出 Token 的平均生成耗时，按网关有效样本的 `decode_ms ÷ decode_out` 计算，单位为毫秒/Token。 |
 | Token 总数 | 输入、输出、缓存读取、缓存写入之和。推理 Token 已包含在输出中。 |
 
-当日没有有效计时样本时，对应耗时显示 `—`。用量读取失败时，三项显示 `—`，请求明细继续更新。
+当日没有有效计时样本时，对应耗时显示长横线。用量读取失败时，三项均显示长横线，请求明细继续更新。
 
-绿色实线表示处理中，橙色虚线表示排队中。图表只保留最近 60 秒的本页采样。断线时数字显示为 `—`，连接恢复后自动更新。
+绿色实线表示处理中，橙色虚线表示排队中。图表只保留最近 60 秒的本页采样。断线时数字显示为长横线，连接恢复后自动更新。
 
 ## 查看请求明细
 
 **等待时间**包括等待并发名额和速率额度的时间。排队时，带有 `≈` 的数字按本次尝试的开始时间估算。请求出队后，插件用网关记录的各次等待时长校准。
 
-**实际消耗时间**为总耗时减去各次等待时间，包含网关处理、网络传输和上游响应。排队时这一列显示 `—`。如果网关未提供计时记录，插件也会用 `—` 表示缺失值。
+**实际消耗时间**为总耗时减去各次等待时间，包含网关处理、网络传输和上游响应。排队时这一列显示长横线。网关未提供计时记录时，插件同样以长横线表示缺失值。
 
 请求结束后，两列数字停止变化。**已完成**、**已失败**和**已取消**的行在结束 3 秒后消失。顶部的当前请求数不包含这些行。
 
@@ -36,9 +36,11 @@
 
 ## 安装或卸载
 
-已在 macOS 的 Magpie 0.1.7123 上验证。在插件目录执行以下命令，安装后保留该目录。
+从源码安装时，先在插件目录构建页面和本机服务，再将该目录添加到 Magpie。安装后保留目录。
 
 ```sh
+pnpm install --frozen-lockfile
+pnpm run build
 /Applications/magpie.app/Contents/MacOS/magpie plugin add "$PWD"
 ```
 
@@ -49,6 +51,26 @@
 ```sh
 /Applications/magpie.app/Contents/MacOS/magpie plugin rm "$PWD"
 ```
+
+## 开发与测试
+
+使用 `package.json` 指定的 Node.js 和 pnpm 版本。
+
+```sh
+pnpm run dev        # 在终端显示的本机地址预览仪表盘
+pnpm run lint       # 使用 Antfu 的 ESLint 规则检查项目
+pnpm run lint:fix   # 修复可自动处理的 lint 问题
+pnpm run typecheck  # 检查 Vue 和 TypeScript 类型
+pnpm test          # 构建项目并运行 Vitest
+```
+
+Vite 开发服务默认从 `127.0.0.1:3425` 读取 Magpie 数据。网关使用其他本机端口时，可运行 `MAGPIE_ADDR=127.0.0.1:3426 pnpm run dev`。
+
+`src/server/service.ts` 提供页面和 HTTP 接口，`src/server/stream.ts` 订阅网关事件、读取快照和用量，`src/server/timing.ts` 计算等待时间和实际耗时。发布包可用 `pnpm pack` 构建。Magpie 直接加载 `dist/server/index.js`，本机服务从 `dist/` 提供构建后的页面。
+
+安装依赖时会注册 Git 提交前钩子，通过 `lint-staged` 检查和修复已暂存的 JavaScript、TypeScript、Markdown、YAML 和 JSON 文件。
+
+准备发布时运行 `pnpm run release`。确认版本后，`bumpp` 会创建版本提交和标签，并推送到远端。
 
 ## 数据来源
 

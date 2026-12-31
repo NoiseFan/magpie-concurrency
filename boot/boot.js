@@ -4,7 +4,8 @@ async function connect() {
   if (!service) {
     const options = await magpie.options.get()
     const port = Number(options?.port ?? 34671)
-    if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('port')
+    if (!Number.isInteger(port) || port < 1024 || port > 65535)
+      throw new Error('port')
     service = `http://127.0.0.1:${port}/`
   }
   location.replace(service + (theme.dark ? '#dark' : '#light'))
