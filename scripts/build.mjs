@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { build as buildServer } from 'tsdown'
 import { build as buildPage } from 'vite'
@@ -30,12 +30,15 @@ try {
     failOnWarn: true,
     outputOptions: { codeSplitting: false },
   })
+  cpSync('src/boot', join(staging, 'boot'), { recursive: true })
 
   // Keep content-hashed assets available to readers of the previous HTML.
-  mkdirSync(join(dist, 'assets'), { recursive: true })
+  for (const dir of ['assets', 'boot']) {
+    mkdirSync(join(dist, dir), { recursive: true })
+    for (const file of readdirSync(join(staging, dir)))
+      replaceFile(join(staging, dir, file), join(dist, dir, file))
+  }
   mkdirSync(join(dist, 'server'), { recursive: true })
-  for (const file of readdirSync(join(staging, 'assets')))
-    replaceFile(join(staging, 'assets', file), join(dist, 'assets', file))
   replaceFile(join(staging, 'server/index.js'), join(dist, 'server/index.js'))
   replaceFile(join(staging, 'index.html'), join(dist, 'index.html'))
 }
