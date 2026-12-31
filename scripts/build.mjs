@@ -28,18 +28,13 @@ try {
     join(staging, 'server'),
   ], { stdio: 'inherit' })
 
-  // Keep the previous build readable until Vite and TypeScript both succeed.
-  const assets = new Set(readdirSync(join(staging, 'assets')))
+  // Keep content-hashed assets available to readers of the previous HTML.
   for (const dir of ['assets', 'server']) {
     mkdirSync(join(dist, dir), { recursive: true })
     for (const file of readdirSync(join(staging, dir)))
       replaceFile(join(staging, dir, file), join(dist, dir, file))
   }
   replaceFile(join(staging, 'index.html'), join(dist, 'index.html'))
-  for (const file of readdirSync(join(dist, 'assets'))) {
-    if (/^index-[\w-]+\.(?:css|js)$/.test(file) && !assets.has(file))
-      rmSync(join(dist, 'assets', file))
-  }
 }
 finally {
   rmSync(staging, { recursive: true, force: true })

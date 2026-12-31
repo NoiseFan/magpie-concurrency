@@ -4,7 +4,7 @@
 
 ## 安装
 
-在终端执行以下命令。macOS 上如果找不到 `magpie` 命令，可以使用 `/Applications/magpie.app/Contents/MacOS/magpie`。
+插件发布到 npm 后，在终端执行以下命令。macOS 上如果找不到 `magpie` 命令，可以使用 `/Applications/magpie.app/Contents/MacOS/magpie`。
 
 ```sh
 magpie plugin add magpie-concurrency
