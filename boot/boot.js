@@ -1,4 +1,4 @@
-async function connect() {
+async function servicePage() {
   const theme = await magpie.ready
   let service = magpie.service
   if (!service) {
@@ -8,12 +8,33 @@ async function connect() {
       throw new Error('port')
     service = `http://127.0.0.1:${port}/`
   }
-  location.replace(service + (theme.dark ? '#dark' : '#light'))
+  return service + (theme.dark ? '#dark' : '#light')
 }
 
-connect().catch(() => {
-  document.querySelector('#status').textContent = '无法打开实时并发，请检查插件是否已启用。'
+async function connect() {
   const button = document.querySelector('button')
-  button.hidden = false
-  button.onclick = () => location.reload()
-})
+  button.hidden = true
+  const status = document.querySelector('#status')
+  status.textContent = '正在连接本机并发监控…'
+  let timeout
+  try {
+    const deadline = new Promise((_, reject) => {
+      timeout = window.setTimeout(() => reject(new Error('连接超时')), 5000)
+    })
+    const url = await Promise.race([
+      servicePage(),
+      deadline,
+    ])
+    location.replace(url)
+  }
+  catch {
+    status.textContent = '无法连接本机并发监控，请重试。'
+    button.hidden = false
+  }
+  finally {
+    window.clearTimeout(timeout)
+  }
+}
+
+document.querySelector('button').onclick = () => location.reload()
+void connect()
