@@ -1,5 +1,5 @@
 import type { App as VueApp } from 'vue'
-import type { Snapshot } from '../src/dashboard'
+import type { Snapshot } from '@/server/types'
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick } from 'vue'

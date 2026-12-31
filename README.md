@@ -36,7 +36,7 @@
 
 ## 安装或卸载
 
-从源码安装时，先在插件目录构建前端，再将该目录添加到 Magpie。安装后保留目录。
+从源码安装时，先在插件目录构建页面和本机服务，再将该目录添加到 Magpie。安装后保留目录。
 
 ```sh
 pnpm install --frozen-lockfile
@@ -61,10 +61,12 @@ pnpm run dev        # 在终端显示的本机地址预览仪表盘
 pnpm run lint       # 使用 Antfu 的 ESLint 规则检查项目
 pnpm run lint:fix   # 修复可自动处理的 lint 问题
 pnpm run typecheck  # 检查 Vue 和 TypeScript 类型
-pnpm test          # 构建前端并运行 Vitest
+pnpm test          # 构建项目并运行 Vitest
 ```
 
-Vite 开发服务默认从 `127.0.0.1:3425` 读取 Magpie 数据。网关使用其他本机端口时，可运行 `MAGPIE_ADDR=127.0.0.1:3426 pnpm run dev`。发布包可用 `pnpm pack` 构建，包内包含 `dist/`，Magpie 运行时直接加载构建后的页面。
+Vite 开发服务默认从 `127.0.0.1:3425` 读取 Magpie 数据。网关使用其他本机端口时，可运行 `MAGPIE_ADDR=127.0.0.1:3426 pnpm run dev`。
+
+`src/server/service.ts` 提供页面和 HTTP 接口，`src/server/stream.ts` 订阅网关事件、读取快照和用量，`src/server/timing.ts` 计算等待时间和实际耗时。发布包可用 `pnpm pack` 构建。Magpie 直接加载 `dist/server/index.js`，本机服务从 `dist/` 提供构建后的页面。
 
 安装依赖时会注册 Git 提交前钩子，通过 `lint-staged` 检查和修复已暂存的 JavaScript、TypeScript、Markdown、YAML 和 JSON 文件。
 

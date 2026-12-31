@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { FinishedRow, Snapshot } from '@/dashboard'
+import type { FinishedRow, Snapshot } from '@/server/types'
 import { computed } from 'vue'
 import { EMPTY_VALUE, formatDuration } from '@/dashboard'
 

@@ -1,20 +1,25 @@
+import type { Buffer } from 'node:buffer'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { snapshot, stream, today } from './stream.js'
 
-const dist = new URL('./dist/', import.meta.url)
+type Asset = [type: string, body: string | Buffer]
+
+// Both src/server and dist/server are two levels below the package root.
+const dist = new URL('../../dist/', import.meta.url)
 const contentTypes = new Map([
   ['css', 'text/css'],
   ['js', 'text/javascript'],
 ])
 
-function send(res, status, type, body) {
+function send(res: ServerResponse, status: number, type: string, body: Asset[1]) {
   res.writeHead(status, { 'Content-Type': `${type}; charset=utf-8` })
   res.end(body)
 }
 
-export function createSnapshotRoutes(address) {
+export function createSnapshotRoutes(address: string) {
   const gateway = new URL(`http://${address}/v1/magpie/concurrency`)
   if (!['127.0.0.1', 'localhost', '[::1]'].includes(gateway.hostname)
     || gateway.pathname !== '/v1/magpie/concurrency' || gateway.search || gateway.hash
@@ -26,8 +31,8 @@ export function createSnapshotRoutes(address) {
   const dataPath = `snapshot/${randomUUID()}`
 
   return {
-    renderIndex: html => html.replace('SNAPSHOT_PATH', dataPath),
-    async handle(req, res, host, files = new Map()) {
+    renderIndex: (html: string) => html.replace('SNAPSHOT_PATH', dataPath),
+    async handle(req: IncomingMessage, res: ServerResponse, host: string, files = new Map<string, Asset>()) {
       const origin = `http://${host}`
       res.setHeader('Cache-Control', 'no-store')
       res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -42,7 +47,9 @@ export function createSnapshotRoutes(address) {
       if (req.method !== 'GET')
         return send(res, 405, 'text/plain', 'GET only')
 
-      const file = files.get(req.url)
+      const file = req.url
+        ? files.get(req.url)
+        : undefined
       if (file) {
         res.setHeader('Content-Security-Policy', `default-src 'none'; script-src 'self' ${origin}; style-src 'self' ${origin}; connect-src 'self' ${origin}; base-uri 'none'; form-action 'none'`)
         return send(res, 200, ...file)
@@ -67,12 +74,12 @@ export function createSnapshotRoutes(address) {
   }
 }
 
-export async function startService(port, address) {
+export async function startService(port: number, address: string) {
   if (!Number.isInteger(port) || port < 1024 || port > 65535)
     throw new Error('无效的插件端口')
   const routes = createSnapshotRoutes(address)
   const host = `127.0.0.1:${port}`
-  const files = new Map()
+  const files = new Map<string, Asset>()
 
   try {
     const html = readFileSync(new URL('index.html', dist), 'utf8')
@@ -82,7 +89,7 @@ export async function startService(port, address) {
     ])
     const assets = new URL('assets/', dist)
     for (const file of readdirSync(assets, { withFileTypes: true })) {
-      const type = contentTypes.get(file.name.split('.').at(-1))
+      const type = contentTypes.get(file.name.split('.').at(-1) ?? '')
       if (file.isFile() && type) {
         files.set(`/assets/${file.name}`, [
           type,
@@ -92,13 +99,13 @@ export async function startService(port, address) {
     }
   }
   catch (error) {
-    if (error.code === 'ENOENT')
-      throw new Error('缺少前端构建产物，请运行 pnpm run build', { cause: error })
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
+      throw new Error('缺少页面构建产物，请运行 pnpm run build', { cause: error })
     throw error
   }
 
   const server = createServer((req, res) => routes.handle(req, res, host, files))
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
     server.listen(port, '127.0.0.1', resolve)
   })

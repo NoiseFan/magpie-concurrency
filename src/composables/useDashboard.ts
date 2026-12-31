@@ -1,4 +1,5 @@
-import type { FinishedRow, Sample, Snapshot, Usage } from '@/dashboard'
+import type { Sample } from '@/dashboard'
+import type { FinishedRow, Snapshot, Usage } from '@/server/types'
 import { onMounted, onUnmounted, shallowRef } from 'vue'
 
 type ConnectionState = 'connecting' | 'live' | 'polling' | 'error'

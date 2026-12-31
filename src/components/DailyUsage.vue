@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Usage } from '@/dashboard'
+import type { Usage } from '@/server/types'
 import { computed } from 'vue'
 import { formatNumber } from '@/dashboard'
 

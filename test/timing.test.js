@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { it } from 'vitest'
-import { createMonitor } from '../timing.js'
+import { createMonitor } from '@/server/timing'
 
 const time = ms => new Date(1790000000000 + ms).toISOString()
 const idle = { requests: 0, waiting: 0, active: [] }

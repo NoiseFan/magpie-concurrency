@@ -3,7 +3,7 @@ import { env } from 'node:process'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'vite'
-import { createSnapshotRoutes } from './service.js'
+import { createSnapshotRoutes } from './src/server/service.js'
 
 function dashboardDev(): Plugin {
   let renderIndex: ((html: string) => string) | undefined

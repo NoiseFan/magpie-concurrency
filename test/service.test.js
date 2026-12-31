@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { beforeEach, describe, it, onTestFinished } from 'vitest'
-import { startService } from '../service.js'
+import { startService } from '@/server/service'
 
 async function listen(server) {
   server.listen(0, '127.0.0.1')

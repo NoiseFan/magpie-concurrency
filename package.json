@@ -9,25 +9,21 @@
     "magpie-plugin",
     "magpie-page"
   ],
-  "main": "./index.js",
+  "main": "./dist/server/index.js",
   "files": [
     "boot",
-    "dist",
-    "index.js",
-    "service.js",
-    "stream.js",
-    "timing.js"
+    "dist"
   ],
   "engines": {
     "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "scripts": {
     "dev": "vite",
-    "build": "vue-tsc --noEmit && vite build",
+    "build": "vue-tsc --noEmit && vite build && tsc -p tsconfig.server.json",
     "lint": "eslint . --cache --max-warnings 0",
     "lint:fix": "eslint . --fix",
-    "typecheck": "vue-tsc --noEmit",
-    "test": "vite build && vitest run",
+    "typecheck": "vue-tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "test": "pnpm run build && vitest run",
     "release": "bumpp",
     "prepare": "simple-git-hooks",
     "prepack": "pnpm run build"
