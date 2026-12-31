@@ -1,9 +1,11 @@
 import type { Buffer } from 'node:buffer'
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { readdirSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { snapshot, stream, today } from './stream.js'
+import { setTimeout as delay } from 'node:timers/promises'
+import { createSnapshotReader, today } from './gateway.js'
 
 type Asset = [type: string, body: string | Buffer]
 
@@ -13,6 +15,7 @@ const contentTypes = new Map([
   ['css', 'text/css'],
   ['js', 'text/javascript'],
 ])
+const services = new Map<string, Promise<Server>>()
 
 function send(res: ServerResponse, status: number, type: string, body: Asset[1]) {
   res.writeHead(status, { 'Content-Type': `${type}; charset=utf-8` })
@@ -29,6 +32,7 @@ export function createSnapshotRoutes(address: string) {
 
   // Only the served page receives this run's data URL.
   const dataPath = `snapshot/${randomUUID()}`
+  const snapshot = createSnapshotReader(gateway)
 
   return {
     renderIndex: (html: string) => html.replace('SNAPSHOT_PATH', dataPath),
@@ -54,9 +58,6 @@ export function createSnapshotRoutes(address: string) {
         res.setHeader('Content-Security-Policy', `default-src 'none'; script-src 'self' ${origin}; style-src 'self' ${origin}; connect-src 'self' ${origin}; base-uri 'none'; form-action 'none'`)
         return send(res, 200, ...file)
       }
-      if (req.url === `/${dataPath}/events`) {
-        return stream(gateway, res).catch(() => res.end())
-      }
       const usage = req.url === `/${dataPath}/today`
       if (!usage && req.url !== `/${dataPath}`)
         return send(res, 404, 'text/plain', 'Not found')
@@ -64,7 +65,7 @@ export function createSnapshotRoutes(address: string) {
       try {
         const data = usage
           ? await today(gateway)
-          : await snapshot(gateway)
+          : await snapshot()
         return send(res, 200, 'application/json', JSON.stringify(data))
       }
       catch {
@@ -74,7 +75,7 @@ export function createSnapshotRoutes(address: string) {
   }
 }
 
-export async function startService(port: number, address: string) {
+async function openService(port: number, address: string) {
   if (!Number.isInteger(port) || port < 1024 || port > 65535)
     throw new Error('无效的插件端口')
   const routes = createSnapshotRoutes(address)
@@ -131,9 +132,36 @@ export async function startService(port: number, address: string) {
       : files
     return routes.handle(req, res, host, assets)
   })
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(port, '127.0.0.1', resolve)
+  // Magpie may start the next plugin host while the previous one is still exiting.
+  const deadline = Date.now() + 3000
+  while (true) {
+    try {
+      const listening = once(server, 'listening')
+      server.listen(port, '127.0.0.1')
+      await listening
+      return server
+    }
+    catch (error) {
+      if (!(error instanceof Error) || !('code' in error) || error.code !== 'EADDRINUSE' || Date.now() >= deadline)
+        throw error
+      await delay(150)
+    }
+  }
+}
+
+export function startService(port: number, address: string) {
+  const key = `${port}/${address}`
+  const existing = services.get(key)
+  if (existing)
+    return existing
+
+  const startup = openService(port, address).then((server) => {
+    server.once('close', () => services.delete(key))
+    return server
+  }, (error: unknown) => {
+    services.delete(key)
+    throw error
   })
-  return server
+  services.set(key, startup)
+  return startup
 }

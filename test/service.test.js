@@ -68,6 +68,7 @@ describe('the page reads only public request details from the current gateway', 
       headers: { Origin: 'https://example.org' },
     })).status, 403)
     assert.equal((await fetch(`${base}/snapshot/invalid`)).status, 404)
+    assert.equal((await fetch(`${url}/events`)).status, 404)
     assert.equal(calls, 0)
   })
 
@@ -236,78 +237,68 @@ it('rejects non-local gateways before starting a listener', async () => {
   await assert.rejects(startService(34671, 'example.org:3425'), /本机/)
 })
 
-it('sSE catches a whole request between samples and never forwards raw route data', { timeout: 5000 }, async () => {
-  let events
-  let seq = 1
+it('waits for the previous host to release the port and shares concurrent starts', async () => {
+  const previous = createServer()
+  const port = await listen(previous)
+  onTestFinished(() => previous.close())
+
+  const startup = startService(port, '127.0.0.1:3425')
+  const duplicate = startService(port, '127.0.0.1:3425')
+  await new Promise(resolve => setTimeout(resolve, 50))
+  await new Promise(resolve => previous.close(resolve))
+  const server = await startup
+  onTestFinished(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+
+  assert.equal(await duplicate, server)
+  const response = await fetch(`http://127.0.0.1:${port}/`)
+  assert.equal(response.status, 200)
+  assert.match(await response.text(), /name="snapshot" content="snapshot\//)
+})
+
+it('polling catches requests that finish between samples without forwarding raw trace data', async () => {
+  let sample = 1
   let reads = 0
+  const started = Date.now()
   const gateway = createServer((req, res) => {
     const path = req.url.replace('/v1/magpie/', '')
-    if (path === 'route-events/snapshot')
-      return res.end('{"cursor":"one"}')
-    if (path === 'route-events?after=one') {
-      events = res
-      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
-      res.flushHeaders()
-      return
-    }
     if (path === 'concurrency') {
       reads++
       return res.end('{"requests":0,"waiting":0,"active":[]}')
     }
-    assert.equal(path, seq === 1
+    assert.equal(path, sample === 1
       ? 'trace'
-      : 'trace?after=1')
-    const now = new Date().toISOString()
+      : `trace?after=${sample - 1}`)
     res.end(JSON.stringify({
-      now,
-      seq,
-      routes: seq === 1
-        ? []
-        : [
+      now: new Date(started + sample * 1000).toISOString(),
+      seq: sample,
+      routes: sample === 2
+        ? [
             {
               id: 8,
               done: true,
-              time: now,
-              ms: 0,
+              time: new Date(started + 1250).toISOString(),
+              ms: 50,
               agent: 'cli',
               session: 'private',
               prompt: 'private',
             },
-          ],
+          ]
+        : [],
     }))
   })
   const { url } = await startTestService(gateway)
-  const response = await fetch(`${url}/events`, {
-    headers: { Origin: 'null' },
-  })
-  assert.equal(response.headers.get('content-type'), 'text/event-stream')
-  assert.equal(response.headers.get('access-control-allow-origin'), 'null')
-  const chunks = response.body.pipeThrough(new TextDecoderStream()).getReader()
-  let pending = ''
-  async function next() {
-    while (true) {
-      if (pending.includes('\n\n')) {
-        const [event, ...rest] = pending.split('\n\n')
-        pending = rest.join('\n\n')
-        if (event.startsWith('data: '))
-          return JSON.parse(event.slice(6))
-      }
-      else {
-        const { value, done } = await chunks.read()
-        assert.equal(done, false)
-        pending += value
-      }
-    }
-  }
-  assert.deepEqual((await next()).finished, [])
-  seq++
-  const closed = once(events, 'close')
-  events.write('event: route\ndata: {"kind":"request_finished","unwanted":"private"}\n\n')
-  const final = await next()
-  assert.equal(final.finished[0].phase, 'done')
-  assert.equal(final.requests, 0)
-  assert.ok(!JSON.stringify(final).includes('private'))
-  assert.equal(reads, 2)
-  await chunks.cancel()
-  await closed
+  const read = async () => (await fetch(url)).json()
+  assert.deepEqual((await read()).finished, [])
+  sample++
+  const done = await read()
+  assert.equal(done.finished[0].phase, 'done')
+  assert.equal(done.finished[0].remaining, 2300)
+  assert.equal(done.requests, 0)
+  assert.ok(!JSON.stringify(done).includes('private'))
+  sample++
+  assert.equal((await read()).finished[0].remaining, 1300)
+  assert.equal(reads, 3)
 })

@@ -15,25 +15,6 @@ const idle: Snapshot = {
   finished: [],
 }
 
-class Connection {
-  static open: Connection[] = []
-  url: string
-  onmessage?: (event: { data: string }) => void
-  onerror?: () => void
-  close = vi.fn()
-
-  constructor(url: string) {
-    this.url = url
-    Connection.open.push(this)
-  }
-
-  send(snapshot: Snapshot) {
-    this.onmessage?.({
-      data: JSON.stringify(snapshot),
-    })
-  }
-}
-
 function message(event: string, data: object) {
   window.dispatchEvent(new MessageEvent('message', {
     source: window,
@@ -61,14 +42,14 @@ describe('dashboard', () => {
         'performance',
         'setTimeout',
         'clearTimeout',
-        'setInterval',
-        'clearInterval',
       ],
     })
-    vi.stubGlobal('EventSource', Connection)
     vi.stubGlobal('fetch', read)
-    read.mockReset().mockResolvedValue(Response.json({ ttftMs: 1250, tpotMs: 17.5, tokens: 1310 }))
-    Connection.open = []
+    read.mockReset().mockImplementation(async (path) => {
+      if (path === endpoint)
+        return Response.json(idle)
+      return Response.json({ ttftMs: 1250, tpotMs: 17.5, tokens: 1310 })
+    })
     document.body.append(root)
   })
 
@@ -83,11 +64,7 @@ describe('dashboard', () => {
   })
 
   it('renders live counts, daily usage, trend and expiring rows', async () => {
-    mount()
-    expect(text('#status')).toBe('正在连接')
-    expect(Connection.open[0]?.url).toBe(`${endpoint}/events`)
-
-    Connection.open[0]?.send({
+    read.mockResolvedValueOnce(Response.json({
       requests: 3,
       processing: 2,
       waiting: 1,
@@ -118,12 +95,15 @@ describe('dashboard', () => {
           phase: 'done',
           waitMs: 0,
           runMs: 1230,
-          remaining: 1000,
+          remaining: 900,
         },
       ],
-    })
+    }))
+    mount()
+    expect(text('#status')).toBe('正在连接')
+    expect(read.mock.calls[0]?.[0]).toBe(endpoint)
     await settled()
-    expect(text('#status')).toBe('实时更新')
+    expect(text('#status')).toBe('每秒刷新')
     expect(text('#total')).toBe('3')
     expect(text('#processing')).toBe('2')
     expect(text('#waiting')).toBe('1')
@@ -140,74 +120,73 @@ describe('dashboard', () => {
       text('#tokens'),
     ]).toEqual(['1.25', '17.50', '1,310'])
 
-    await vi.advanceTimersByTimeAsync(1000)
+    await vi.advanceTimersByTimeAsync(900)
     expect(root.querySelector('.finished')).toBeNull()
     expect(text('#total')).toBe('3')
   })
 
   it('pauses, honors host visibility and theme, and cleans up on unmount', async () => {
-    mount()
-    const first = Connection.open[0]!
     let resolve!: (response: Response) => void
     const reply = new Promise<Response>((done) => {
       resolve = done
     })
     read.mockReturnValueOnce(reply)
-    first.send(idle)
+    mount()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(read).toHaveBeenCalledOnce()
 
     toggle()
     await nextTick()
     expect(text('#status')).toBe('已暂停')
     expect(text('#pause')).toBe('继续')
-    expect(first.close).toHaveBeenCalledOnce()
     expect(read.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
-    resolve(Response.json({ ttftMs: 1, tpotMs: 1, tokens: 80 }))
+    resolve(Response.json(idle))
     await settled()
-    expect(text('#tokens')).toBe('\u2014')
+    expect(text('#total')).toBe('\u2014')
 
     message('visibility', { visible: false })
     toggle()
-    expect(Connection.open).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(read).toHaveBeenCalledOnce()
     message('visibility', { visible: true })
-    expect(Connection.open).toHaveLength(2)
+    expect(read).toHaveBeenCalledTimes(2)
     message('theme', { dark: true })
     expect(document.documentElement.dataset.theme).toBe('dark')
 
     app?.unmount()
     app = undefined
-    expect(Connection.open[1]?.close).toHaveBeenCalledOnce()
+    expect(read.mock.calls[1]?.[1]?.signal?.aborted).toBe(true)
     message('visibility', { visible: true })
-    expect(Connection.open).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(read).toHaveBeenCalledTimes(2)
   })
 
-  it('uses a fallback snapshot, shows an outage, then recovers via SSE', async () => {
+  it('polls each second and recovers from an outage', async () => {
     read.mockImplementation(async (path) => {
       if (path === endpoint)
         return Response.json(idle)
       return Response.json({ ttftMs: null, tpotMs: null, tokens: 0 })
     })
     mount()
-    Connection.open[0]?.onerror?.()
     await settled()
     expect(text('#status')).toBe('每秒刷新')
     expect(text('#empty')).toBe('当前没有请求')
     expect(text('#tokens')).toBe('0')
 
-    await vi.advanceTimersByTimeAsync(1000)
+    await vi.advanceTimersByTimeAsync(999)
+    expect(read.mock.calls.filter(([url]) => url === endpoint)).toHaveLength(1)
     read.mockResolvedValueOnce(new Response(null, { status: 503 }))
-    Connection.open[1]?.onerror?.()
-    await settled()
+    await vi.advanceTimersByTimeAsync(1)
     expect(text('#status')).toBe('连接中断')
     expect(text('#total')).toBe('\u2014')
     expect(text('#tokens')).toBe('\u2014')
     expect(text('#error')).toContain('正在自动重试')
 
     await vi.advanceTimersByTimeAsync(1000)
-    Connection.open[2]?.send(idle)
-    await settled()
-    expect(text('#status')).toBe('实时更新')
+    expect(text('#status')).toBe('每秒刷新')
     expect(text('#total')).toBe('0')
     expect(root.querySelector('#error')).toBeNull()
+    expect(read.mock.calls.filter(([url]) => url === endpoint)).toHaveLength(3)
     expect(read.mock.calls.filter(([url]) => url === `${endpoint}/today`)).toHaveLength(1)
   })
 })

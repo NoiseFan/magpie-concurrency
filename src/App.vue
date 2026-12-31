@@ -12,17 +12,9 @@ const { paused, status, snapshot, usage, samples, finished, updated, togglePause
 const clock = new Intl.DateTimeFormat('zh-CN', { timeStyle: 'medium', hourCycle: 'h23' })
 const messages = {
   connecting: '正在连接',
-  live: '实时更新',
-  polling: '每秒刷新',
+  live: '每秒刷新',
   error: '连接中断',
 }
-const state = computed(() => {
-  if (paused.value)
-    return 'paused'
-  return status.value === 'polling'
-    ? 'live'
-    : status.value
-})
 const rateWait = computed(() => snapshot.value?.active.filter(row => row.phase === 'rpm').length ?? 0)
 </script>
 
@@ -55,7 +47,7 @@ const rateWait = computed(() => snapshot.value?.active.filter(row => row.phase =
           <span
             id="status"
             role="status"
-            :data-state="state"
+            :data-state="paused ? 'paused' : status"
           >
             {{ paused ? '已暂停' : messages[status] }}
           </span>

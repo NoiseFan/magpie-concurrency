@@ -2,7 +2,7 @@ import type { Sample } from '@/dashboard'
 import type { FinishedRow, Snapshot, Usage } from '@/server/types'
 import { onMounted, onUnmounted, shallowRef } from 'vue'
 
-type ConnectionState = 'connecting' | 'live' | 'polling' | 'error'
+type ConnectionState = 'connecting' | 'live' | 'error'
 type ExpiringRow = FinishedRow & { expires: number }
 
 export function useDashboard(endpoint: string) {
@@ -15,7 +15,7 @@ export function useDashboard(endpoint: string) {
   const updated = shallowRef<Date | null>(null)
 
   let visible = true
-  let stopLive: (() => void) | undefined
+  let stopPolling: (() => void) | undefined
   let expiryTimer: number | undefined
 
   function addSample(data: Snapshot) {
@@ -50,10 +50,9 @@ export function useDashboard(endpoint: string) {
     else usage.value = null
   }
 
-  function startLive() {
+  function startPolling() {
     const session = new AbortController()
-    let source: EventSource | undefined
-    let retryTimer: number | undefined
+    let pollTimer: number | undefined
     let usagePending = false
     let nextUsage = 0
 
@@ -89,11 +88,7 @@ export function useDashboard(endpoint: string) {
       }
     }
 
-    async function fallback() {
-      if (session.signal.aborted || !source)
-        return
-      source.close()
-      source = undefined
+    async function poll() {
       try {
         const response = await read(endpoint)
         if (session.signal.aborted)
@@ -107,7 +102,7 @@ export function useDashboard(endpoint: string) {
         const data: Snapshot = await response.json()
         if (session.signal.aborted)
           return
-        applySnapshot(data, 'polling')
+        applySnapshot(data, 'live')
         void refreshUsage()
       }
       catch {
@@ -115,54 +110,24 @@ export function useDashboard(endpoint: string) {
           applySnapshot(null, 'error')
       }
       if (!session.signal.aborted)
-        retryTimer = window.setTimeout(connect, 1000)
+        pollTimer = window.setTimeout(poll, 1000)
     }
 
-    function connect() {
-      const connection = new EventSource(`${endpoint}/events`)
-      source = connection
-      connection.onmessage = (event) => {
-        if (source !== connection)
-          return
-        let data: Snapshot
-        try {
-          data = JSON.parse(event.data)
-        }
-        catch {
-          void fallback()
-          return
-        }
-        applySnapshot(data, 'live')
-        void refreshUsage()
-      }
-      connection.onerror = () => {
-        if (source === connection)
-          void fallback()
-      }
-    }
-
-    connect()
-    const trendTimer = window.setInterval(() => {
-      if (snapshot.value)
-        addSample(snapshot.value)
-    }, 1000)
+    void poll()
     return () => {
       session.abort()
-      source?.close()
-      source = undefined
-      window.clearTimeout(retryTimer)
-      window.clearInterval(trendTimer)
+      window.clearTimeout(pollTimer)
     }
   }
 
   function sync() {
-    const shouldConnect = !paused.value && visible && !document.hidden
-    if (shouldConnect) {
-      stopLive ??= startLive()
+    const shouldPoll = !paused.value && visible && !document.hidden
+    if (shouldPoll) {
+      stopPolling ??= startPolling()
     }
     else {
-      stopLive?.()
-      stopLive = undefined
+      stopPolling?.()
+      stopPolling = undefined
     }
   }
 
@@ -196,7 +161,7 @@ export function useDashboard(endpoint: string) {
   onUnmounted(() => {
     window.removeEventListener('message', onHostMessage)
     document.removeEventListener('visibilitychange', sync)
-    stopLive?.()
+    stopPolling?.()
     window.clearTimeout(expiryTimer)
   })
 
