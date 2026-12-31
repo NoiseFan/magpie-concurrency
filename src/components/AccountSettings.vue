@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { AccountRow } from '@/server/types'
-import { ref as deepRef, onMounted, onUnmounted, shallowRef } from 'vue'
+import { computed, ref as deepRef, onMounted, onUnmounted, shallowRef } from 'vue'
 import { readAccounts } from '@/dashboard'
 
 const props = defineProps<{ endpoint: string }>()
@@ -9,7 +9,26 @@ const rows = deepRef<ReturnType<typeof editor>[]>([])
 const loading = shallowRef(true)
 const failed = shallowRef(false)
 const saving = shallowRef('')
+const removed = shallowRef('')
 const controller = new AbortController()
+
+// Keep the short ID unless two masked identities would look identical.
+const identities = computed(() => {
+  const counts = new Map<string, number>()
+  const parts = rows.value.map(({ provider, kind, pin, label }) => {
+    const prefix = `${provider} · ${kind === 'key'
+      ? 'API 密钥'
+      : '订阅账号'} · ID`
+    const suffix = pin.slice(-4)
+    const key = `${label} · ${prefix} ${suffix}`
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+    return { prefix, suffix, key, pin }
+  })
+  return parts.map(({ prefix, suffix, key, pin }) =>
+    `${prefix} ${counts.get(key) === 1
+      ? suffix
+      : pin}`)
+})
 
 function editor(account: AccountRow) {
   const value = account.current && !account.current.inherited
@@ -42,7 +61,7 @@ async function load() {
 }
 
 function back() {
-  const incomplete = loading.value || failed.value || rows.value.some(row => row.error)
+  const incomplete = loading.value || failed.value || rows.value.some(row => !row.current)
   emit('back', incomplete ? null : rows.value)
 }
 
@@ -50,7 +69,7 @@ async function save(row: ReturnType<typeof editor>) {
   if (saving.value || !row.current || !valid(row.draft) || row.draft === row.value)
     return
   saving.value = row.pin
-  row.error = ''
+  removed.value = ''
   try {
     const response = await fetch(props.endpoint, {
       method: 'POST',
@@ -68,7 +87,8 @@ async function save(row: ReturnType<typeof editor>) {
       }),
     })
     if (response.status === 404) {
-      row.error = '账号已停用或移除，未保存更改。'
+      removed.value = `${row.label} 已停用或移除，未保存更改。`
+      rows.value = rows.value.filter(item => item.pin !== row.pin)
       return
     }
     if (!response.ok)
@@ -77,6 +97,7 @@ async function save(row: ReturnType<typeof editor>) {
     Object.assign(row, editor(account), { saved: true })
   }
   catch {
+    row.current = null
     row.error = '未能确认保存结果，请重新进入设置查看。'
   }
   finally {
@@ -102,6 +123,13 @@ onUnmounted(() => controller.abort())
     </div>
     <p class="hint">
       同一账号的所有模型共用并发上限。可设为 1 到 1000，输入 0 表示不限，清空后保存则沿用供应商设置。
+    </p>
+    <p
+      v-if="removed"
+      class="removed"
+      role="alert"
+    >
+      {{ removed }}
     </p>
     <section
       class="list accounts"
@@ -132,15 +160,15 @@ onUnmounted(() => controller.abort())
       </p>
       <template v-else>
         <div
-          v-for="row in rows"
+          v-for="(row, index) in rows"
           :key="row.pin"
           class="account"
-          :aria-label="row.label"
+          :aria-label="`${row.label} · ${identities[index]}`"
           role="group"
         >
           <div class="identity">
             <strong>{{ row.label }}</strong>
-            <small>{{ row.provider }} · {{ row.kind === 'key' ? 'API 密钥' : '订阅账号' }} · ID {{ row.pin.slice(-4) }}</small>
+            <small>{{ identities[index] }}</small>
           </div>
           <template v-if="row.current">
             <div class="limit">
@@ -150,13 +178,13 @@ onUnmounted(() => controller.abort())
             <div class="edit">
               <input
                 v-model.trim="row.draft"
-                :aria-label="`${row.label} 的并发上限`"
+                :aria-label="`${row.label} · ${identities[index]} 的并发上限`"
                 :aria-invalid="!valid(row.draft)"
-                :disabled="saving === row.pin"
+                :disabled="!!saving"
                 inputmode="numeric"
                 placeholder="默认"
                 @keydown.enter.prevent="save(row)"
-                @input="row.error = ''; row.saved = false"
+                @input="row.saved = false"
               >
               <button
                 type="button"
@@ -172,16 +200,13 @@ onUnmounted(() => controller.abort())
             <p v-if="!valid(row.draft)" role="alert">
               请输入 0 到 1000 的整数，或留空。
             </p>
-            <p v-else-if="row.error" role="alert">
-              {{ row.error }}
-            </p>
           </template>
           <p
             v-else
             class="unavailable"
             role="alert"
           >
-            暂时无法读取并发上限。
+            {{ row.error || '暂时无法读取并发上限。' }}
           </p>
         </div>
       </template>
@@ -194,6 +219,7 @@ onUnmounted(() => controller.abort())
 .heading { margin-top: 0; }
 .hint, small, .notice { color: var(--muted); }
 .hint { margin-bottom: 1.25rem; }
+.removed { margin-bottom: 0.75rem; overflow-wrap: anywhere; }
 .account-toolbar, .account {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 7rem 5rem 4.25rem;
@@ -225,6 +251,7 @@ input {
   width: 5rem;
   text-align: center;
 }
+input:disabled { background: var(--bg); color: var(--muted); }
 input:focus-visible { outline: 2px solid var(--run); outline-offset: 1px; }
 input[aria-invalid="true"] { border-color: var(--warn); }
 button:disabled { cursor: default; color: var(--muted); border-color: var(--rule); }

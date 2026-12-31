@@ -20,8 +20,8 @@ interface GatewayAccount {
 const execute = promisify(execFile)
 
 // The gateway includes idle accounts. Its "on" already combines both switches.
-async function enabled(gateway: URL) {
-  const result = await read(new URL('accounts', gateway)) as { data: GatewayAccount[] }
+async function enabled(gateway: URL, signal?: AbortSignal) {
+  const result = await read(new URL('accounts', gateway), signal) as { data: GatewayAccount[] }
   const rows = result.data.filter(row => row.on === true
     && (row.kind === 'account' || row.kind === 'key')
     && typeof row.label === 'string' && typeof row.id === 'string' && row.id
@@ -53,7 +53,7 @@ function parseLimit(output: string): ConcurrencyLimit {
   }
 }
 
-async function accountLimit(row: GatewayAccount & { ref?: string }, limit?: number | null) {
+async function accountLimit(row: GatewayAccount & { ref?: string }, limit?: number | null, signal?: AbortSignal) {
   const exe = env.MAGPIE_EXE
   if (!exe || !isAbsolute(exe))
     throw new Error('Missing Magpie executable')
@@ -71,6 +71,7 @@ async function accountLimit(row: GatewayAccount & { ref?: string }, limit?: numb
       : String(limit))
   }
   const { stdout } = await execute(exe, args, {
+    signal,
     timeout: 5000,
     maxBuffer: 16384,
     env: { ...env, NO_COLOR: '1' },
@@ -92,19 +93,67 @@ function display(row: GatewayAccount, current: ConcurrencyLimit | null): Account
   }
 }
 
+interface ListRead {
+  controller: AbortController
+  readers: number
+  changes: Map<string, AccountRow | null>
+  result: Promise<AccountRow[]>
+}
+
 export function createAccounts(gateway: URL) {
   let writing = false
-  let pending: Promise<AccountRow[]> | undefined
+  let pending: ListRead | undefined
 
-  async function list() {
-    const rows = await enabled(gateway)
-    const result: AccountRow[] = []
-    // Bound the number of CLI processes even for a large account pool.
-    for (let i = 0; i < rows.length; i += 4) {
-      result.push(...await Promise.all(rows.slice(i, i + 4).map(async row =>
-        display(row, await accountLimit(row).catch(() => null)))))
+  async function collect(signal: AbortSignal, changes: ListRead['changes']) {
+    const rows = await enabled(gateway, signal)
+    const result = rows.map(row => display(row, null))
+    let next = 0
+    async function worker() {
+      while (!signal.aborted && next < rows.length) {
+        const index = next++
+        const row = rows[index]
+        if (!changes.has(row.pin))
+          result[index].current = await accountLimit(row, undefined, signal).catch(() => null)
+      }
     }
-    return result
+    await Promise.all(Array.from({
+      length: Math.min(4, rows.length),
+    }, worker))
+    // A concurrent save supersedes even a CLI read that finishes after the save.
+    return result.flatMap(row => changes.has(row.pin)
+      ? changes.get(row.pin) ?? []
+      : row)
+  }
+
+  function startRead(): ListRead {
+    const controller = new AbortController()
+    const changes: ListRead['changes'] = new Map()
+    // Leave time for the partial list to reach the client before its 30s timeout.
+    const timer = setTimeout(() => controller.abort(), 20_000)
+    const result = collect(controller.signal, changes).finally(() => {
+      clearTimeout(timer)
+      if (pending?.controller === controller)
+        pending = undefined
+    })
+    return {
+      controller,
+      changes,
+      result,
+      readers: 0,
+    }
+  }
+
+  function list(signal: AbortSignal) {
+    const job = pending ??= startRead()
+    job.readers++
+    const leave = () => {
+      if (--job.readers === 0 && job === pending) {
+        pending = undefined
+        job.controller.abort()
+      }
+    }
+    signal.addEventListener('abort', leave, { once: true })
+    return job.result.finally(() => signal.removeEventListener('abort', leave))
   }
 
   async function save(input: { pin?: unknown, limit?: unknown } | null) {
@@ -118,28 +167,24 @@ export function createAccounts(gateway: URL) {
     try {
       // Only gateway-supplied arguments reach execFile. Recheck eligibility on every save.
       const row = (await enabled(gateway)).find(row => row.pin === input.pin)
-      if (!row)
+      if (!row) {
+        pending?.changes.set(input.pin, null)
         return { status: 404 }
+      }
       const current = await accountLimit(row, input.limit)
       if (input.limit === null
         ? !current.inherited
         : current.inherited || current.limit !== input.limit) {
         throw new Error('Concurrency change not confirmed')
       }
-      return {
-        status: 200,
-        row: display(row, current),
-      }
+      const saved = display(row, current)
+      pending?.changes.set(row.pin, saved)
+      return { status: 200, row: saved }
     }
     finally {
       writing = false
     }
   }
 
-  return {
-    list: () => pending ??= list().finally(() => {
-      pending = undefined
-    }),
-    save,
-  }
+  return { list, save }
 }

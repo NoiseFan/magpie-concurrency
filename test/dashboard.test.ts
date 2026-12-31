@@ -340,6 +340,101 @@ describe('dashboard', () => {
     expect(read.mock.calls.filter(([url]) => url === endpoint)).toHaveLength(2)
   })
 
+  async function openSettings(accounts: typeof account[]) {
+    mount()
+    await settled()
+    toggle()
+    read.mockResolvedValueOnce(Response.json(accounts))
+    button('#settings').click()
+    await settled()
+  }
+
+  it('removes a disabled account without discarding other edits or counting its old limit while paused', async () => {
+    const second = { ...account, label: 'Other', pin: 'demo/5678' }
+    await openSettings([account, second])
+    const inputs = root.querySelectorAll<HTMLInputElement>('.edit input')
+    inputs[1].value = '9'
+    inputs[1].dispatchEvent(new Event('input'))
+    await enter('2')
+    read.mockResolvedValueOnce(new Response(null, { status: 404 }))
+    button('.edit button').click()
+    await settled()
+    expect(inputs[0].isConnected).toBe(false)
+    expect(inputs[1].value).toBe('9')
+    expect(text('.account-toolbar strong')).toContain('1')
+    expect(text('.removed')).toContain('Example')
+    await enter('3')
+    button('.heading button').click()
+    await settled()
+    expect(text('#maximum')).toBe('4')
+    expect(text('#status')).toBe('已暂停')
+  })
+
+  it('does not reuse an unconfirmed limit after a failed save', async () => {
+    await openSettings([account])
+    await enter('2')
+    read.mockResolvedValueOnce(new Response(null, { status: 503 }))
+    button('.edit button').click()
+    await settled()
+    expect(text('.unavailable')).toContain('未能确认')
+    expect(root.querySelector('.edit input')).toBeNull()
+    button('.heading button').click()
+    await settled()
+    expect(text('#maximum')).toBe('\u2014')
+  })
+
+  it('locks every input during a save and accepts Enter on the next row once done', async () => {
+    const second = { ...account, pin: 'demo/5678' }
+    await openSettings([account, second])
+    const inputs = root.querySelectorAll<HTMLInputElement>('.edit input')
+    await enter('3')
+    let finish!: (response: Response) => void
+    read.mockReturnValueOnce(new Promise<Response>((resolve) => {
+      finish = resolve
+    }))
+    button('.edit button').click()
+    await nextTick()
+    expect([...inputs].every(input => input.disabled)).toBe(true)
+    finish(Response.json({
+      ...account,
+      current: { inherited: false, limit: 3 },
+    }))
+    await settled()
+    expect([...inputs].every(input => !input.disabled)).toBe(true)
+    read.mockResolvedValueOnce(Response.json({
+      ...second,
+      current: { inherited: false, limit: 2 },
+    }))
+    inputs[1].value = '2'
+    inputs[1].dispatchEvent(new Event('input'))
+    inputs[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+    await settled()
+    expect(read.mock.lastCall?.[1]?.body).toBe(JSON.stringify({ pin: second.pin, limit: 2 }))
+    expect(root.querySelectorAll('.limit strong')[1].textContent).toBe('2')
+  })
+
+  it('disambiguates masked names in the visible details and the accessible input names', async () => {
+    await openSettings([
+      { ...account, pin: 'demo/aaaa1234' },
+      { ...account, pin: 'demo/bbbb1234' },
+      { ...account, pin: 'demo/cccc5678' },
+    ])
+    const details = [
+      ...root.querySelectorAll('.identity small'),
+    ].map(node => node.textContent)
+    expect(details[0]).toContain('aaaa1234')
+    expect(details[1]).toContain('bbbb1234')
+    expect(details[2]).toMatch(/ID 5678$/)
+    const labels = [
+      ...root.querySelectorAll('input'),
+    ].map(node => node.getAttribute('aria-label'))
+    expect(new Set(labels).size).toBe(3)
+    for (const [i, label] of labels.entries()) {
+      expect(label).toContain(account.label)
+      expect(label).toContain(details[i])
+    }
+  })
+
   it('handles empty and unavailable accounts and preserves a manual pause on return', async () => {
     mount()
     await settled()
@@ -369,8 +464,9 @@ describe('dashboard', () => {
     read.mockResolvedValueOnce(new Response(null, { status: 404 }))
     button('.edit button').click()
     await settled()
-    expect(text('.account [role=alert]')).toContain('停用或移除')
-    expect(text('.limit strong')).toBe('4')
+    expect(text('.removed')).toContain('停用或移除')
+    expect(root.querySelector('.edit input')).toBeNull()
+    expect(root.querySelectorAll('.account')).toHaveLength(1)
     button('.heading button').click()
     await vi.advanceTimersByTimeAsync(2000)
     expect(text('#status')).toBe('已暂停')

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { beforeEach, describe, it, onTestFinished, vi } from 'vitest'
+import { createAccounts } from '@/server/accounts'
 import { startService } from '@/server/service'
 
 const command = vi.hoisted(() => vi.fn())
@@ -468,6 +469,138 @@ describe('account concurrency settings', () => {
     command.mockResolvedValueOnce({ stdout: 'alias · at most 2 at once (its own)' })
     assert.equal((await save({ pin, limit: 2 })).status, 200)
     assert.deepEqual(command.mock.lastCall[1].slice(2), ['demo', 'private', '2'])
+  })
+
+  function isolatedAccounts() {
+    vi.stubGlobal('fetch', async () => Response.json({ data: entries }))
+    onTestFinished(() => vi.unstubAllGlobals())
+    return createAccounts(new URL('http://127.0.0.1:3425/v1/magpie/concurrency'))
+  }
+
+  it('shares an in-flight list but gives every reader the last confirmed write', async () => {
+    const accounts = isolatedAccounts()
+    entries[1].on = true
+    const started = Promise.withResolvers()
+    const slow = Promise.withResolvers()
+    command.mockResolvedValueOnce({ stdout: 'A · at most 4 at once (its own)' })
+      .mockImplementationOnce(() => {
+        started.resolve()
+        return slow.promise
+      })
+      .mockResolvedValueOnce({ stdout: 'A · at most 8 at once (its own)' })
+    const first = accounts.list(new AbortController().signal)
+    await started.promise
+    assert.equal((await accounts.save({ pin, limit: 8 })).status, 200)
+    const second = accounts.list(new AbortController().signal)
+    slow.resolve({ stdout: 'B · no limit at once' })
+    for (const list of await Promise.all([first, second])) {
+      assert.equal(list[0].current.limit, 8)
+      assert.equal(list[1].current.limit, 0)
+    }
+    assert.equal(command.mock.calls.length, 3)
+  })
+
+  it('omits a disabled account even if its old lookup completes after a rejected save', async () => {
+    const accounts = isolatedAccounts()
+    const started = Promise.withResolvers()
+    const slow = Promise.withResolvers()
+    command.mockImplementationOnce(() => {
+      started.resolve()
+      return slow.promise
+    })
+    const first = accounts.list(new AbortController().signal)
+    await started.promise
+    entries[0].on = false
+    assert.equal((await accounts.save({ pin, limit: 2 })).status, 404)
+    slow.resolve({ stdout: 'A · at most 4 at once (its own)' })
+    assert.deepEqual(await first, [])
+    assert.equal(command.mock.calls.length, 1)
+  })
+
+  it('bounds a slow pool to four CLI reads, returning completed rows before the client deadline', async () => {
+    const accounts = isolatedAccounts()
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout'],
+    })
+    onTestFinished(() => vi.useRealTimers())
+    entries = Array.from({ length: 25 }, (_, i) => ({
+      ...entries[0],
+      id: String(i),
+      pin: `demo/${i}`,
+    }))
+    let active = 0
+    let peak = 0
+    command.mockImplementation(async (_exe, _args, { signal }) => {
+      active++
+      peak = Math.max(peak, active)
+      try {
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(resolve, 4500)
+          signal.addEventListener('abort', () => {
+            clearTimeout(timer)
+            reject(signal.reason)
+          }, { once: true })
+        })
+        return { stdout: 'A · at most 4 at once (its own)' }
+      }
+      finally {
+        active--
+      }
+    })
+    const list = accounts.list(new AbortController().signal)
+    await vi.advanceTimersByTimeAsync(20000)
+    const result = await list
+    assert.equal(result.length, 25)
+    assert.equal(peak, 4)
+    assert.equal(active, 0)
+    assert.equal(result.filter(row => row.current?.limit === 4).length, 16)
+    assert.equal(result.filter(row => row.current === null).length, 9)
+    assert.equal(command.mock.calls.length, 20)
+  })
+
+  it('cancels shared work only when the last reader leaves and allows a fresh read', async () => {
+    const accounts = isolatedAccounts()
+    const started = Promise.withResolvers()
+    const slow = Promise.withResolvers()
+    command.mockImplementationOnce((_exe, _args, { signal }) => {
+      started.resolve(signal)
+      return slow.promise
+    })
+    const a = new AbortController()
+    const b = new AbortController()
+    const first = accounts.list(a.signal)
+    const second = accounts.list(b.signal)
+    const shared = await started.promise
+    a.abort()
+    assert.equal(shared.aborted, false)
+    b.abort()
+    assert.equal(shared.aborted, true)
+    const fresh = accounts.list(new AbortController().signal)
+    slow.reject(shared.reason)
+    await Promise.all([first, second])
+    assert.equal((await fresh)[0].current.limit, 4)
+    assert.equal(command.mock.calls.length, 2)
+  })
+
+  it('stops the CLI when the HTTP reader disconnects', async () => {
+    const started = Promise.withResolvers()
+    const stopped = Promise.withResolvers()
+    command.mockImplementationOnce((_exe, _args, { signal }) => {
+      started.resolve()
+      return new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => {
+          stopped.resolve()
+          reject(signal.reason)
+        }, { once: true })
+      })
+    })
+    const controller = new AbortController()
+    const request = fetch(url, { signal: controller.signal })
+    await started.promise
+    controller.abort()
+    await assert.rejects(request, { name: 'AbortError' })
+    await stopped.promise
+    assert.equal((await fetch(url)).status, 200)
   })
 
   it('permits JSON from the sandbox only on the private route', async () => {

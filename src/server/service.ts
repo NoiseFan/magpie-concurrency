@@ -42,8 +42,14 @@ async function handleAccounts(req: IncomingMessage, res: ServerResponse, account
     return send(res, 204, 'text/plain', '')
   }
   try {
-    if (req.method === 'GET')
-      return send(res, 200, 'application/json', JSON.stringify(await accounts.list()))
+    if (req.method === 'GET') {
+      const reader = new AbortController()
+      res.once('close', () => reader.abort())
+      const rows = await accounts.list(reader.signal)
+      if (!res.destroyed)
+        send(res, 200, 'application/json', JSON.stringify(rows))
+      return
+    }
     if (req.method === 'POST') {
       if (!req.headers.origin || req.headers['content-type'] !== 'application/json')
         return send(res, 403, 'text/plain', 'Forbidden')
