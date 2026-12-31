@@ -14,8 +14,8 @@
   ],
   "main": "./dist/server/index.js",
   "files": [
-    "boot",
     "dist/assets",
+    "dist/boot",
     "dist/index.html",
     "dist/server/index.js"
   ],
@@ -67,8 +67,8 @@
     },
     "page": {
       "title": "实时并发",
-      "file": "boot/index.html",
-      "icon": "boot/icon.svg",
+      "file": "dist/boot/index.html",
+      "icon": "dist/boot/icon.svg",
       "service": {
         "port": 34671,
         "option": "port"
