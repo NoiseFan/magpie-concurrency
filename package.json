@@ -1,0 +1,24 @@
+{
+  "name": "magpie-concurrency",
+  "version": "1.2.0",
+  "private": true,
+  "type": "module",
+  "main": "./index.js",
+  "keywords": ["magpie-plugin", "magpie-page"],
+  "description": "Magpie 实时并发、排队和请求明细",
+  "scripts": { "test": "node --test" },
+  "magpie": {
+    "name": "实时并发",
+    "summary": {
+      "zh": "查看网关的实时请求数、排队数量、近一分钟趋势和请求明细。",
+      "en": "Live gateway requests, queue depth, a one-minute trend and active request details."
+    },
+    "page": {
+      "title": "实时并发",
+      "file": "boot/index.html",
+      "icon": "boot/icon.svg",
+      "service": { "port": 34671, "option": "port" }
+    },
+    "options": { "port": 34671 }
+  }
+}
