@@ -17,5 +17,5 @@
     "erasableSyntaxOnly": true,
     "skipLibCheck": true
   },
-  "include": ["src", "test", "tsdown.config.ts", "vitest.config.ts"]
+  "include": ["src", "test", "scripts/magpie-page.ts", "tsdown.config.ts", "vitest.config.ts"]
 }

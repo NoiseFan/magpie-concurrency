@@ -1,4 +1,4 @@
-import { magpiePage } from './build/magpie-page.ts'
+import { magpiePage } from './scripts/magpie-page.ts'
 
 export default {
   entry: ['src/main.ts', 'src/server/index.ts'],
