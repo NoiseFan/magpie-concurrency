@@ -1,115 +1,80 @@
-import type { RolldownChunk, TsdownHooks, UserConfig } from 'tsdown'
-import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { env } from 'node:process'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import process from 'node:process'
 import { defineConfig } from 'tsdown'
 import vue from 'unplugin-vue/rolldown'
+import pkg from './package.json' with { type: 'json' }
 
-const dist = 'dist'
+mkdirSync('dist', { recursive: true })
+const outDir = mkdtempSync('dist/.build-')
+const cleanup = () => rmSync(outDir, { recursive: true, force: true })
+process.once('exit', cleanup)
 
-function publish(chunks: RolldownChunk[]) {
-  const page = chunks.find(file => file.type === 'chunk' && file.isEntry && file.name === 'dashboard')
-  const style = chunks.find(file => file.type === 'asset' && file.fileName === 'style.css')
-  if (!page || style?.type !== 'asset')
+let completed = 0
+async function publish() {
+  // tsdown runs both configs in parallel. Publish only after both succeed.
+  if (++completed !== 2)
+    return
+
+  const assets = readdirSync(join(outDir, 'assets'))
+  const js = assets.find(file => file.endsWith('.js'))
+  const css = assets.find(file => file.endsWith('.css'))
+  if (!js || !css)
     throw new Error('Missing dashboard JavaScript or CSS')
 
-  const cssHash = createHash('sha256').update(style.source).digest('hex').slice(0, 16)
-  const cssPath = `assets/dashboard-${cssHash}.css`
   const html = readFileSync('index.html', 'utf8')
-    .replace('DASHBOARD_CSS', `./${cssPath}`)
-    .replace('DASHBOARD_JS', `./${page.fileName}`)
+    .replace('DASHBOARD_CSS', `./assets/${css}`)
+    .replace('DASHBOARD_JS', `./assets/${js}`)
+  writeFileSync(join(outDir, 'index.html'), html)
 
-  const files: [name: string, content: string | Uint8Array][] = chunks.map(file => [
-    file === style
-      ? cssPath
-      : file.fileName,
-    file.type === 'chunk'
-      ? file.code
-      : file.source,
-  ])
-  for (const file of readdirSync('src/boot')) {
-    files.push([
-      join('boot', file),
-      readFileSync(join('src/boot', file)),
-    ])
+  // Keep old hashes readable and switch HTML last.
+  for (const dir of ['assets', 'boot', 'server']) {
+    mkdirSync(join('dist', dir), { recursive: true })
+    for (const file of readdirSync(join(outDir, dir)))
+      renameSync(join(outDir, dir, file), join('dist', dir, file))
   }
-  files.push(['index.html', html])
+  renameSync(join(outDir, 'index.html'), 'dist/index.html')
 
-  mkdirSync(dist, { recursive: true })
-  const staging = mkdtempSync(join(dist, '.build-'))
-  try {
-    for (const [file, content] of files) {
-      const source = join(staging, file)
-      mkdirSync(dirname(source), { recursive: true })
-      writeFileSync(source, content)
-    }
-
-    // Publish HTML last and keep hashed assets referenced by earlier pages.
-    for (const [file] of files) {
-      const source = join(staging, file)
-      const target = join(dist, file)
-      if (existsSync(target) && readFileSync(source).equals(readFileSync(target)))
-        continue
-      mkdirSync(dirname(target), { recursive: true })
-      renameSync(source, target)
-    }
-  }
-  finally {
-    rmSync(staging, { recursive: true, force: true })
+  cleanup()
+  if (process.env.MAGPIE_PREVIEW === '1') {
+    const { default: start }: typeof import('./src/server/index.js') = await import(pkg.main)
+    await start(undefined, { port: 5173 })
+    console.log('http://127.0.0.1:5173')
   }
 }
 
-export default defineConfig((): UserConfig[] => {
-  const builds: RolldownChunk[][] = []
-  const publishWhenReady: TsdownHooks['build:done'] = async ({ chunks }) => {
-    builds.push(chunks)
-    if (builds.length === 2) {
-      publish(builds.flat())
-      if (env.MAGPIE_PREVIEW === '1') {
-        const { default: start } = await import('./dist/server/index.js')
-        await start(undefined, { port: 5173 })
-        console.log('http://127.0.0.1:5173')
-      }
-    }
-  }
-  const shared = {
-    outDir: dist,
-    format: 'esm',
-    clean: false,
-    write: false,
-    fixedExtension: false,
-    dts: false,
-    failOnWarn: true,
-    outputOptions: { codeSplitting: false },
-    hooks: { 'build:done': publishWhenReady },
-  } satisfies UserConfig
+const shared = {
+  outDir,
+  failOnWarn: true,
+  hooks: { 'build:done': publish },
+}
 
-  return [
-    {
-      ...shared,
-      entry: { 'server/index': 'src/server/index.ts' },
-      tsconfig: 'tsconfig.server.json',
-      platform: 'node',
-      target: 'es2023',
-    },
-    {
-      ...shared,
-      entry: { dashboard: 'src/main.ts' },
-      platform: 'browser',
-      target: [
-        'chrome111',
-        'edge111',
-        'firefox114',
-        'safari16.4',
-        'ios16.4',
-      ],
-      minify: true,
-      css: { minify: true },
-      plugins: [
-        vue({ isProduction: true }),
-      ],
-      outputOptions: { ...shared.outputOptions, entryFileNames: 'assets/[name]-[hash].js' },
-    },
-  ]
-})
+export default defineConfig([
+  {
+    ...shared,
+    entry: { 'server/index': 'src/server/index.ts' },
+    tsconfig: 'tsconfig.server.json',
+    target: 'es2023',
+    fixedExtension: false,
+    outputOptions: { codeSplitting: false },
+  },
+  {
+    ...shared,
+    entry: { dashboard: 'src/main.ts' },
+    platform: 'browser',
+    target: [
+      'chrome111',
+      'edge111',
+      'firefox114',
+      'safari16.4',
+      'ios16.4',
+    ],
+    minify: true,
+    css: { splitting: true, minify: true },
+    plugins: [
+      vue({ isProduction: true }),
+    ],
+    outputOptions: { codeSplitting: false, entryFileNames: 'assets/[name]-[hash].js' },
+    copy: 'src/boot',
+  },
+])
