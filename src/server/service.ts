@@ -79,24 +79,37 @@ export async function startService(port: number, address: string) {
     throw new Error('无效的插件端口')
   const routes = createSnapshotRoutes(address)
   const host = `127.0.0.1:${port}`
-  const files = new Map<string, Asset>()
+  const index = new URL('index.html', dist)
+  let html = ''
+  let files = new Map<string, Asset>()
+  let previous = new Map<string, Asset>()
 
-  try {
-    const html = readFileSync(new URL('index.html', dist), 'utf8')
-    files.set('/', [
+  function loadPage() {
+    const next = readFileSync(index, 'utf8')
+    if (next === html)
+      return
+    const updated = new Map<string, Asset>()
+    updated.set('/', [
       'text/html',
-      routes.renderIndex(html),
+      routes.renderIndex(next),
     ])
     const assets = new URL('assets/', dist)
     for (const file of readdirSync(assets, { withFileTypes: true })) {
       const type = contentTypes.get(file.name.split('.').at(-1) ?? '')
       if (file.isFile() && type) {
-        files.set(`/assets/${file.name}`, [
+        updated.set(`/assets/${file.name}`, [
           type,
           readFileSync(new URL(encodeURIComponent(file.name), assets)),
         ])
       }
     }
+    previous = files
+    files = updated
+    html = next
+  }
+
+  try {
+    loadPage()
   }
   catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
@@ -104,7 +117,20 @@ export async function startService(port: number, address: string) {
     throw error
   }
 
-  const server = createServer((req, res) => routes.handle(req, res, host, files))
+  const server = createServer((req, res) => {
+    if (req.method === 'GET' && req.url === '/' && req.headers.host === host) {
+      try {
+        loadPage()
+      }
+      catch (error) {
+        console.warn('无法刷新本机并发监控页面', error)
+      }
+    }
+    const assets = req.url && previous.has(req.url) && !files.has(req.url)
+      ? previous
+      : files
+    return routes.handle(req, res, host, assets)
+  })
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
     server.listen(port, '127.0.0.1', resolve)
