@@ -6,7 +6,7 @@
     "module": "esnext",
     "moduleResolution": "bundler",
     "paths": { "@/*": ["./src/*"] },
-    "types": ["node", "vite/client"],
+    "types": ["node"],
     "allowJs": true,
     "strict": true,
     "noUnusedLocals": true,
@@ -16,5 +16,5 @@
     "erasableSyntaxOnly": true,
     "skipLibCheck": true
   },
-  "include": ["src", "test", "vite.config.ts"]
+  "include": ["src", "test", "tsdown.config.ts", "vitest.config.ts"]
 }
