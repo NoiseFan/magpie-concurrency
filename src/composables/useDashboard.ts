@@ -1,12 +1,12 @@
-import { onMounted, onUnmounted, ref, shallowRef } from 'vue'
-import type { FinishedRow, Sample, Snapshot, Usage } from '../dashboard'
+import type { FinishedRow, Sample, Snapshot, Usage } from '@/dashboard'
+import { onMounted, onUnmounted, shallowRef } from 'vue'
 
 type ConnectionState = 'connecting' | 'live' | 'polling' | 'error'
 type ExpiringRow = FinishedRow & { expires: number }
 
 export function useDashboard(endpoint: string) {
-  const paused = ref(false)
-  const status = ref<ConnectionState>('connecting')
+  const paused = shallowRef(false)
+  const status = shallowRef<ConnectionState>('connecting')
   const snapshot = shallowRef<Snapshot | null>(null)
   const usage = shallowRef<Usage | null>(null)
   const samples = shallowRef<Sample[]>([])
@@ -38,11 +38,14 @@ export function useDashboard(endpoint: string) {
   function applySnapshot(data: Snapshot | null, state: ConnectionState) {
     snapshot.value = data
     status.value = state
-    updated.value = data ? new Date() : null
+    updated.value = data
+      ? new Date()
+      : null
     const now = performance.now()
     finished.value = data?.finished.map(row => ({ ...row, expires: now + row.remaining })) ?? []
     scheduleExpiry()
-    if (data) addSample(data)
+    if (data)
+      addSample(data)
     else usage.value = null
   }
 
@@ -56,56 +59,75 @@ export function useDashboard(endpoint: string) {
     const read = (path: string) => fetch(path, {
       cache: 'no-store',
       credentials: 'omit',
-      signal: AbortSignal.any([session.signal, AbortSignal.timeout(4000)]),
+      signal: AbortSignal.any([
+        session.signal,
+        AbortSignal.timeout(4000),
+      ]),
     })
 
     // A slow daily summary must not delay the live list.
     async function refreshUsage() {
-      if (usagePending || Date.now() < nextUsage) return
+      if (usagePending || Date.now() < nextUsage)
+        return
       usagePending = true
       nextUsage = Date.now() + 5000
       try {
-        const response = await read(endpoint + '/today')
-        const data: Usage | null = response.ok ? await response.json() : null
-        if (!session.signal.aborted && snapshot.value) usage.value = data
-      } catch {
-        if (!session.signal.aborted) usage.value = null
-      } finally {
+        const response = await read(`${endpoint}/today`)
+        const data: Usage | null = response.ok
+          ? await response.json()
+          : null
+        if (!session.signal.aborted && snapshot.value)
+          usage.value = data
+      }
+      catch {
+        if (!session.signal.aborted)
+          usage.value = null
+      }
+      finally {
         usagePending = false
       }
     }
 
     async function fallback() {
-      if (session.signal.aborted || !source) return
+      if (session.signal.aborted || !source)
+        return
       source.close()
       source = undefined
       try {
         const response = await read(endpoint)
-        if (session.signal.aborted) return
+        if (session.signal.aborted)
+          return
         if (response.status === 404) {
           location.reload()
           return
         }
-        if (!response.ok) throw new Error('Gateway unavailable')
+        if (!response.ok)
+          throw new Error('Gateway unavailable')
         const data: Snapshot = await response.json()
-        if (session.signal.aborted) return
+        if (session.signal.aborted)
+          return
         applySnapshot(data, 'polling')
         void refreshUsage()
-      } catch {
-        if (!session.signal.aborted) applySnapshot(null, 'error')
       }
-      if (!session.signal.aborted) retryTimer = window.setTimeout(connect, 1000)
+      catch {
+        if (!session.signal.aborted)
+          applySnapshot(null, 'error')
+      }
+      if (!session.signal.aborted)
+        retryTimer = window.setTimeout(connect, 1000)
     }
 
     function connect() {
-      const connection = new EventSource(endpoint + '/events')
+      const connection = new EventSource(`${endpoint}/events`)
       source = connection
-      connection.onmessage = event => {
-        if (source !== connection) return
+      connection.onmessage = (event) => {
+        if (source !== connection)
+          return
         let data: Snapshot
         try {
           data = JSON.parse(event.data)
-        } catch {
+        }
+        catch {
           void fallback()
           return
         }
@@ -113,13 +135,15 @@ export function useDashboard(endpoint: string) {
         void refreshUsage()
       }
       connection.onerror = () => {
-        if (source === connection) void fallback()
+        if (source === connection)
+          void fallback()
       }
     }
 
     connect()
     const trendTimer = window.setInterval(() => {
-      if (snapshot.value) addSample(snapshot.value)
+      if (snapshot.value)
+        addSample(snapshot.value)
     }, 1000)
     return () => {
       session.abort()
@@ -134,7 +158,8 @@ export function useDashboard(endpoint: string) {
     const shouldConnect = !paused.value && visible && !document.hidden
     if (shouldConnect) {
       stopLive ??= startLive()
-    } else {
+    }
+    else {
       stopLive?.()
       stopLive = undefined
     }
@@ -151,8 +176,10 @@ export function useDashboard(endpoint: string) {
 
   // Magpie hides its frame when switching pages without always hiding its document.
   function onHostMessage({ source, data }: MessageEvent) {
-    if (source !== window.parent || data?.magpie !== 1) return
-    if (data.event === 'theme' && typeof data.data?.dark === 'boolean') setTheme(data.data.dark)
+    if (source !== window.parent || data?.magpie !== 1)
+      return
+    if (data.event === 'theme' && typeof data.data?.dark === 'boolean')
+      setTheme(data.data.dark)
     if (data.event === 'visibility' && typeof data.data?.visible === 'boolean') {
       visible = data.data.visible
       sync()
@@ -172,5 +199,14 @@ export function useDashboard(endpoint: string) {
     window.clearTimeout(expiryTimer)
   })
 
-  return { paused, status, snapshot, usage, samples, finished, updated, togglePaused }
+  return {
+    paused,
+    status,
+    snapshot,
+    usage,
+    samples,
+    finished,
+    updated,
+    togglePaused,
+  }
 }

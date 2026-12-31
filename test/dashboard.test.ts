@@ -1,12 +1,19 @@
-// @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { createApp, nextTick } from 'vue'
 import type { App as VueApp } from 'vue'
-import Dashboard from '../src/App.vue'
 import type { Snapshot } from '../src/dashboard'
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApp, nextTick } from 'vue'
+import Dashboard from '../src/App.vue'
 
 const endpoint = '/snapshot/test'
-const idle: Snapshot = { requests: 0, processing: 0, waiting: 0, available: true, active: [], finished: [] }
+const idle: Snapshot = {
+  requests: 0,
+  processing: 0,
+  waiting: 0,
+  available: true,
+  active: [],
+  finished: [],
+}
 
 class Connection {
   static open: Connection[] = []
@@ -21,12 +28,17 @@ class Connection {
   }
 
   send(snapshot: Snapshot) {
-    this.onmessage?.({ data: JSON.stringify(snapshot) })
+    this.onmessage?.({
+      data: JSON.stringify(snapshot),
+    })
   }
 }
 
 function message(event: string, data: object) {
-  window.dispatchEvent(new MessageEvent('message', { source: window, data: { magpie: 1, event, data } }))
+  window.dispatchEvent(new MessageEvent('message', {
+    source: window,
+    data: { magpie: 1, event, data },
+  }))
 }
 
 describe('dashboard', () => {
@@ -43,7 +55,16 @@ describe('dashboard', () => {
   }
 
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    vi.useFakeTimers({
+      toFake: [
+        'Date',
+        'performance',
+        'setTimeout',
+        'clearTimeout',
+        'setInterval',
+        'clearInterval',
+      ],
+    })
     vi.stubGlobal('EventSource', Connection)
     vi.stubGlobal('fetch', read)
     read.mockReset().mockResolvedValue(Response.json({ ttftMs: 1250, tpotMs: 17.5, tokens: 1310 }))
@@ -61,19 +82,44 @@ describe('dashboard', () => {
     vi.useRealTimers()
   })
 
-  test('renders live counts, daily usage, trend and expiring rows', async () => {
+  it('renders live counts, daily usage, trend and expiring rows', async () => {
     mount()
     expect(text('#status')).toBe('正在连接')
-    expect(Connection.open[0]?.url).toBe(endpoint + '/events')
+    expect(Connection.open[0]?.url).toBe(`${endpoint}/events`)
 
     Connection.open[0]?.send({
-      requests: 3, processing: 2, waiting: 1, available: false,
+      requests: 3,
+      processing: 2,
+      waiting: 1,
+      available: false,
       active: [
-        { agent: 'cli', model: 'demo', provider: 'local', phase: 'slot', waitMs: 70, runMs: null },
-        { agent: 'cli', model: 'demo', provider: 'local', phase: 'rpm', waitMs: 20, runMs: null },
+        {
+          agent: 'cli',
+          model: 'demo',
+          provider: 'local',
+          phase: 'slot',
+          waitMs: 70,
+          runMs: null,
+        },
+        {
+          agent: 'cli',
+          model: 'demo',
+          provider: 'local',
+          phase: 'rpm',
+          waitMs: 20,
+          runMs: null,
+        },
       ],
       finished: [
-        { agent: 'codex', model: 'demo', provider: 'local', phase: 'done', waitMs: 0, runMs: 1230, remaining: 1000 },
+        {
+          agent: 'codex',
+          model: 'demo',
+          provider: 'local',
+          phase: 'done',
+          waitMs: 0,
+          runMs: 1230,
+          remaining: 1000,
+        },
       ],
     })
     await settled()
@@ -88,18 +134,24 @@ describe('dashboard', () => {
     expect(text('td[data-phase="slot"]')).toBe('排队中')
     expect(text('td[data-phase="slot"] + td')).toBe('≈ 70 毫秒')
     expect(text('.finished td:last-child')).toBe('1.2 秒')
-    expect([text('#ttft'), text('#tpot'), text('#tokens')]).toEqual(['1.25', '17.50', '1,310'])
+    expect([
+      text('#ttft'),
+      text('#tpot'),
+      text('#tokens'),
+    ]).toEqual(['1.25', '17.50', '1,310'])
 
     await vi.advanceTimersByTimeAsync(1000)
     expect(root.querySelector('.finished')).toBeNull()
     expect(text('#total')).toBe('3')
   })
 
-  test('pauses, honors host visibility and theme, and cleans up on unmount', async () => {
+  it('pauses, honors host visibility and theme, and cleans up on unmount', async () => {
     mount()
     const first = Connection.open[0]!
     let resolve!: (response: Response) => void
-    const reply = new Promise<Response>(done => { resolve = done })
+    const reply = new Promise<Response>((done) => {
+      resolve = done
+    })
     read.mockReturnValueOnce(reply)
     first.send(idle)
 
@@ -111,7 +163,7 @@ describe('dashboard', () => {
     expect(read.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
     resolve(Response.json({ ttftMs: 1, tpotMs: 1, tokens: 80 }))
     await settled()
-    expect(text('#tokens')).toBe('—')
+    expect(text('#tokens')).toBe('\u2014')
 
     message('visibility', { visible: false })
     toggle()
@@ -128,9 +180,10 @@ describe('dashboard', () => {
     expect(Connection.open).toHaveLength(2)
   })
 
-  test('uses a fallback snapshot, shows an outage, then recovers via SSE', async () => {
-    read.mockImplementation(async path => {
-      if (path === endpoint) return Response.json(idle)
+  it('uses a fallback snapshot, shows an outage, then recovers via SSE', async () => {
+    read.mockImplementation(async (path) => {
+      if (path === endpoint)
+        return Response.json(idle)
       return Response.json({ ttftMs: null, tpotMs: null, tokens: 0 })
     })
     mount()
@@ -145,8 +198,8 @@ describe('dashboard', () => {
     Connection.open[1]?.onerror?.()
     await settled()
     expect(text('#status')).toBe('连接中断')
-    expect(text('#total')).toBe('—')
-    expect(text('#tokens')).toBe('—')
+    expect(text('#total')).toBe('\u2014')
+    expect(text('#tokens')).toBe('\u2014')
     expect(text('#error')).toContain('正在自动重试')
 
     await vi.advanceTimersByTimeAsync(1000)
@@ -155,6 +208,6 @@ describe('dashboard', () => {
     expect(text('#status')).toBe('实时更新')
     expect(text('#total')).toBe('0')
     expect(root.querySelector('#error')).toBeNull()
-    expect(read.mock.calls.filter(([url]) => url === endpoint + '/today')).toHaveLength(1)
+    expect(read.mock.calls.filter(([url]) => url === `${endpoint}/today`)).toHaveLength(1)
   })
 })

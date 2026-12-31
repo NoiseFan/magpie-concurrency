@@ -10,18 +10,20 @@ const contentTypes = new Map([
 ])
 
 function send(res, status, type, body) {
-  res.writeHead(status, { 'Content-Type': type + '; charset=utf-8' })
+  res.writeHead(status, { 'Content-Type': `${type}; charset=utf-8` })
   res.end(body)
 }
 
 export function createSnapshotRoutes(address) {
   const gateway = new URL(`http://${address}/v1/magpie/concurrency`)
-  if (!['127.0.0.1', 'localhost', '[::1]'].includes(gateway.hostname) ||
-      gateway.pathname !== '/v1/magpie/concurrency' || gateway.search || gateway.hash ||
-      gateway.username || gateway.password) throw new Error('仅支持本机 Magpie 网关')
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(gateway.hostname)
+    || gateway.pathname !== '/v1/magpie/concurrency' || gateway.search || gateway.hash
+    || gateway.username || gateway.password) {
+    throw new Error('仅支持本机 Magpie 网关')
+  }
 
   // Only the served page receives this run's data URL.
-  const dataPath = 'snapshot/' + randomUUID()
+  const dataPath = `snapshot/${randomUUID()}`
 
   return {
     renderIndex: html => html.replace('SNAPSHOT_PATH', dataPath),
@@ -34,26 +36,31 @@ export function createSnapshotRoutes(address) {
         return send(res, 403, 'text/plain', 'Forbidden')
       }
       // Both module scripts and API reads from Magpie's sandbox send Origin: null.
-      if (req.headers.origin === 'null') res.setHeader('Access-Control-Allow-Origin', 'null')
+      if (req.headers.origin === 'null')
+        res.setHeader('Access-Control-Allow-Origin', 'null')
       res.setHeader('Vary', 'Origin')
-      if (req.method !== 'GET') return send(res, 405, 'text/plain', 'GET only')
+      if (req.method !== 'GET')
+        return send(res, 405, 'text/plain', 'GET only')
 
       const file = files.get(req.url)
       if (file) {
-        res.setHeader('Content-Security-Policy',
-          `default-src 'none'; script-src 'self' ${origin}; style-src 'self' ${origin}; connect-src 'self' ${origin}; base-uri 'none'; form-action 'none'`)
+        res.setHeader('Content-Security-Policy', `default-src 'none'; script-src 'self' ${origin}; style-src 'self' ${origin}; connect-src 'self' ${origin}; base-uri 'none'; form-action 'none'`)
         return send(res, 200, ...file)
       }
-      if (req.url === '/' + dataPath + '/events') {
+      if (req.url === `/${dataPath}/events`) {
         return stream(gateway, res).catch(() => res.end())
       }
-      const usage = req.url === '/' + dataPath + '/today'
-      if (!usage && req.url !== '/' + dataPath) return send(res, 404, 'text/plain', 'Not found')
+      const usage = req.url === `/${dataPath}/today`
+      if (!usage && req.url !== `/${dataPath}`)
+        return send(res, 404, 'text/plain', 'Not found')
 
       try {
-        const data = usage ? await today(gateway) : await snapshot(gateway)
+        const data = usage
+          ? await today(gateway)
+          : await snapshot(gateway)
         return send(res, 200, 'application/json', JSON.stringify(data))
-      } catch {
+      }
+      catch {
         return send(res, 503, 'text/plain', '暂时无法读取本机网关')
       }
     },
@@ -61,23 +68,32 @@ export function createSnapshotRoutes(address) {
 }
 
 export async function startService(port, address) {
-  if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('无效的插件端口')
+  if (!Number.isInteger(port) || port < 1024 || port > 65535)
+    throw new Error('无效的插件端口')
   const routes = createSnapshotRoutes(address)
   const host = `127.0.0.1:${port}`
   const files = new Map()
 
   try {
     const html = readFileSync(new URL('index.html', dist), 'utf8')
-    files.set('/', ['text/html', routes.renderIndex(html)])
+    files.set('/', [
+      'text/html',
+      routes.renderIndex(html),
+    ])
     const assets = new URL('assets/', dist)
     for (const file of readdirSync(assets, { withFileTypes: true })) {
       const type = contentTypes.get(file.name.split('.').at(-1))
       if (file.isFile() && type) {
-        files.set('/assets/' + file.name, [type, readFileSync(new URL(encodeURIComponent(file.name), assets))])
+        files.set(`/assets/${file.name}`, [
+          type,
+          readFileSync(new URL(encodeURIComponent(file.name), assets)),
+        ])
       }
     }
-  } catch (error) {
-    if (error.code === 'ENOENT') throw new Error('缺少前端构建产物，请运行 pnpm run build', { cause: error })
+  }
+  catch (error) {
+    if (error.code === 'ENOENT')
+      throw new Error('缺少前端构建产物，请运行 pnpm run build', { cause: error })
     throw error
   }
 
