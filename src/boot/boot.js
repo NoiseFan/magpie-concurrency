@@ -8,7 +8,9 @@ async function servicePage() {
       throw new Error('port')
     service = `http://127.0.0.1:${port}/`
   }
-  return service + (theme.dark ? '#dark' : '#light')
+  const page = new URL(service, location.href)
+  page.hash = theme.dark ? '#dark' : '#light'
+  return page
 }
 
 async function connect() {
@@ -21,14 +23,15 @@ async function connect() {
     const deadline = new Promise((_, reject) => {
       timeout = window.setTimeout(() => reject(new Error('连接超时')), 5000)
     })
-    const url = await Promise.race([
+    const page = await Promise.race([
       servicePage(),
       deadline,
     ])
-    location.replace(url)
+    // The Magpie bootstrap frame allows navigation to the service.
+    location.replace(page.href)
   }
   catch {
-    status.textContent = '无法连接本机并发监控，请重试。'
+    status.textContent = '无法连接本机并发监控。请确认插件已启用后重试。'
     button.hidden = false
   }
   finally {
