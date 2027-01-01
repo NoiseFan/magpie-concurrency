@@ -150,21 +150,28 @@ function collectFinished(records: Map<number, RouteTiming>, active: ActiveReques
   return finished
 }
 
+function displayAccountName(label: unknown, user: unknown) {
+  const raw = text(label).trim() || text(user).trim()
+  if (!raw)
+    return ''
+  // Some gateway labels append a bracketed plan to the login.
+  const address = raw.split('[', 1)[0].trim()
+  const name = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(address)
+    ? address
+    : raw
+  const characters = Array.from(name)
+  return characters.length > 10
+    ? `${characters.slice(0, 10).join('')}...`
+    : name
+}
+
 function accountDetails(accounts: GatewayAccount[], data: GatewayCounts['data']) {
   const names = new Map<string, string>()
   const accountActivity: AccountActivity[] = []
   for (const { provider, pin, label, user, kind } of accounts) {
-    let name = text(label).trim() || text(user).trim()
+    const name = displayAccountName(label, user)
     if (!name)
       continue
-    // Some gateway labels append a bracketed plan to the login.
-    const address = name.split('[', 1)[0].trim()
-    if (/^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(address)) {
-      const characters = Array.from(address)
-      name = characters.length > 10
-        ? `${characters.slice(0, 10).join('')}...`
-        : address
-    }
     names.set(pin, name)
     const busy = kind === 'account' && user && data?.[`${provider}@${user}`]?.busy
     if (isCount(busy) && busy > 0)

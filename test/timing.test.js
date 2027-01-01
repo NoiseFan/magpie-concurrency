@@ -142,6 +142,34 @@ it('fast replies are retained even between samples, each retry contributes its q
   assert.ok(!JSON.stringify(view).includes('private'))
 })
 
+it('truncates aliases and login names with the same ten-character rule', () => {
+  const monitor = createMonitor()
+  const result = monitor.snapshot({
+    requests: 1,
+    waiting: 0,
+    active: [
+      { route: 42, phase: 'upstream', ms: 20 },
+    ],
+  }, {
+    now: time(20),
+    seq: 1,
+    routes: [
+      {
+        ...route,
+        tries: [
+          {
+            id: 'try',
+            start: time(0),
+          },
+        ],
+      },
+    ],
+  }, [
+    { pin: 'test/1', label: 'ABCDEFGHIJK', user: 'login@example.org' },
+  ])
+  assert.equal(result.active[0].account, 'ABCDEFGHIJ...')
+})
+
 it('a missing trace never fabricates completion or a zero wait', () => {
   const monitor = createMonitor()
   const data = monitor.snapshot(counts('upstream', 900), null)
