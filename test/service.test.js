@@ -44,6 +44,7 @@ describe('the page reads only public request details from the current gateway', 
   let calls
   let usage
   let trace
+  let catalog
   let base
   let page
   let url
@@ -55,11 +56,14 @@ describe('the page reads only public request details from the current gateway', 
     calls = 0
     usage = undefined
     trace = { seq: 1, routes: [] }
+    catalog = []
     const gateway = createServer((req, res) => {
       if (req.url === '/v1/magpie/usage?period=today')
         return res.end(JSON.stringify(usage))
       if (req.url === '/v1/magpie/trace')
         return res.end(JSON.stringify(trace))
+      if (req.url === '/v1/magpie/accounts')
+        return res.end(JSON.stringify({ data: catalog }))
       assert.equal(req.url, '/v1/magpie/concurrency')
       assert.equal(req.method, 'GET')
       calls++
@@ -149,7 +153,31 @@ describe('the page reads only public request details from the current gateway', 
     assert.equal((await fetch(`${url}/today`)).status, 503)
   })
 
-  it('subtracts the queue once, ignores tool waits and omits account and session data', async () => {
+  it('shows attempted account names and sorts live concurrency while omitting private fields', async () => {
+    catalog = [
+      {
+        kind: 'account',
+        provider: 'local',
+        id: 'a',
+        pin: 'local/a',
+        user: 'primary@example.org',
+        label: 'primary-alias@example.org',
+      },
+      {
+        kind: 'account',
+        provider: 'local',
+        id: 'b',
+        pin: 'local/b',
+        user: 'secondary@example.org',
+      },
+      {
+        kind: 'account',
+        provider: 'local',
+        id: 'idle',
+        pin: 'local/idle',
+        user: 'idle@example.org',
+      },
+    ]
     trace = {
       seq: 7,
       now: '2026-12-30T08:00:01Z',
@@ -157,8 +185,13 @@ describe('the page reads only public request details from the current gateway', 
         {
           id: 19,
           time: '2026-12-30T08:00:00.666Z',
+          order: [
+            { id: 'first', provider: 'local', accountId: 'a' },
+            { id: 'second', provider: 'local', accountId: 'b' },
+          ],
           tries: [
-            { queued: 100 },
+            { id: 'first', queued: 30 },
+            { id: 'second', queued: 70 },
           ],
           folder: 'private',
         },
@@ -169,7 +202,9 @@ describe('the page reads only public request details from the current gateway', 
       waiting: 1,
       tools: 4,
       data: {
-        account: { busy: 2, waiting: 1 },
+        'local@primary@example.org': { busy: 1, waiting: 10 },
+        'local@secondary@example.org': { busy: 2, waiting: 0 },
+        'local@idle@example.org': { busy: 0, waiting: 0 },
       },
       keys: {
         key: { waiting: 1 },
@@ -194,12 +229,17 @@ describe('the page reads only public request details from the current gateway', 
       processing: 2,
       waiting: 1,
       available: true,
+      accountActivity: [
+        { label: 'secondary@...', count: 2 },
+        { label: 'primary-al...', count: 1 },
+      ],
       finished: [],
       active: [
         {
           agent: 'codex',
           model: 'demo',
           provider: 'local',
+          account: 'secondary@...',
           waitMs: 100,
           runMs: 234,
           phase: '',
@@ -208,6 +248,7 @@ describe('the page reads only public request details from the current gateway', 
           agent: 'cli',
           model: '',
           provider: '',
+          account: '',
           waitMs: 19,
           runMs: null,
           phase: 'rpm',
@@ -216,6 +257,7 @@ describe('the page reads only public request details from the current gateway', 
           agent: 'cli',
           model: '',
           provider: '',
+          account: '',
           waitMs: 3,
           runMs: null,
           phase: 'slot',
@@ -236,6 +278,7 @@ describe('the page reads only public request details from the current gateway', 
     assert.deepEqual(await (await read()).json(), {
       ...reply,
       processing: 0,
+      accountActivity: [],
       finished: [],
       available: true,
     })
@@ -277,6 +320,10 @@ it('polling catches requests that finish between samples without forwarding raw 
       reads++
       return res.end('{"requests":0,"waiting":0,"active":[]}')
     }
+    if (path === 'accounts') {
+      res.statusCode = 404
+      return res.end()
+    }
     assert.equal(path, sample === 1
       ? 'trace'
       : `trace?after=${sample - 1}`)
@@ -306,6 +353,7 @@ it('polling catches requests that finish between samples without forwarding raw 
   assert.equal(done.finished[0].phase, 'done')
   assert.equal(done.finished[0].remaining, 2300)
   assert.equal(done.requests, 0)
+  assert.deepEqual(done.accountActivity, [])
   assert.ok(!JSON.stringify(done).includes('private'))
   sample++
   assert.equal((await read()).finished[0].remaining, 1300)

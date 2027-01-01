@@ -11,6 +11,7 @@ const idle: Snapshot = {
   processing: 0,
   waiting: 0,
   available: true,
+  accountActivity: [],
   active: [],
   finished: [],
 }
@@ -79,11 +80,16 @@ describe('dashboard', () => {
       processing: 2,
       waiting: 1,
       available: false,
+      accountActivity: [
+        { label: '账号 A', count: 10 },
+        { label: '账号 B', count: 2 },
+      ],
       active: [
         {
           agent: 'cli',
           model: 'demo',
           provider: 'local',
+          account: '账号 A',
           phase: 'slot',
           waitMs: 70,
           runMs: null,
@@ -92,6 +98,7 @@ describe('dashboard', () => {
           agent: 'cli',
           model: 'demo',
           provider: 'local',
+          account: '账号 B',
           phase: 'rpm',
           waitMs: 20,
           runMs: null,
@@ -102,6 +109,7 @@ describe('dashboard', () => {
           agent: 'codex',
           model: 'demo',
           provider: 'local',
+          account: '账号 C',
           phase: 'done',
           waitMs: 0,
           runMs: 1230,
@@ -132,6 +140,19 @@ describe('dashboard', () => {
     expect(text('#rate')).toContain('1 个请求')
     expect(text('td[data-phase="slot"]')).toBe('排队中')
     expect(text('td[data-phase="slot"] + td')).toBe('≈ 70 毫秒')
+    expect(text('th:nth-child(3)')).toBe('账号')
+    expect(text('th:nth-child(4)')).toBe('提供商')
+    expect(text('tbody > tr:first-child td:nth-child(3)')).toBe('账号 A')
+    expect(text('.finished td:nth-child(3)')).toBe('账号 C')
+    expect(root.querySelectorAll('.today > div')).toHaveLength(3)
+    const accountItems = root.querySelectorAll('.today + .account-activity > dt + dd .account-activity-item')
+    expect(Array.from(accountItems, item => [
+      item.querySelector('.account-activity-name')?.textContent,
+      item.querySelector('strong')?.textContent,
+    ])).toEqual([
+      ['账号 A', '10'],
+      ['账号 B', '2'],
+    ])
     expect(text('.finished td:last-child')).toBe('1.2 秒')
     expect([
       text('#ttft'),
@@ -142,6 +163,19 @@ describe('dashboard', () => {
     await vi.advanceTimersByTimeAsync(900)
     expect(root.querySelector('.finished')).toBeNull()
     expect(text('#processing')).toBe('2')
+
+    read.mockResolvedValueOnce(Response.json({
+      ...idle,
+      requests: 1,
+      processing: 1,
+      accountActivity: [
+        { label: '账号 A', count: 1 },
+      ],
+    }))
+    await vi.advanceTimersByTimeAsync(100)
+    expect(root.querySelector('.account-activity')).toBeNull()
+    expect(text('#processing')).toBe('1')
+    expect(text('#ttft')).toBe('1.25')
   })
 
   it('pauses, honors host visibility and theme, and cleans up on unmount', async () => {
@@ -193,6 +227,7 @@ describe('dashboard', () => {
     await settled()
     expect(text('#status')).toBe('实时刷新')
     expect(text('#empty')).toBe('当前没有请求')
+    expect(text('#account-activity')).toBe('\u2014')
     expect(text('#tokens')).toBe('0')
 
     await vi.advanceTimersByTimeAsync(999)
@@ -202,7 +237,7 @@ describe('dashboard', () => {
     expect(text('#status')).toBe('连接中断')
     expect(text('#processing')).toBe('\u2014')
     expect(text('#tokens')).toBe('\u2014')
-    expect(text('#error')).toContain('正在自动重试')
+    expect(text('.heading > h2 + #error[role="alert"]')).toContain('正在自动重试')
 
     await vi.advanceTimersByTimeAsync(1000)
     expect(text('#status')).toBe('实时刷新')

@@ -17,6 +17,7 @@ const messages = {
   error: '连接中断',
 }
 const rateWait = computed(() => snapshot.value?.active.filter(row => row.phase === 'rpm').length ?? 0)
+const accountActivity = computed(() => snapshot.value?.accountActivity ?? [])
 </script>
 
 <template>
@@ -60,13 +61,6 @@ const rateWait = computed(() => snapshot.value?.active.filter(row => row.phase =
         </button>
       </div>
     </header>
-    <p
-      v-if="status === 'error'"
-      id="error"
-      role="alert"
-    >
-      暂时无法读取 Magpie 网关，正在自动重试。
-    </p>
     <section class="overview" aria-label="当前请求">
       <div class="metrics">
         <div class="metric running">
@@ -80,6 +74,26 @@ const rateWait = computed(() => snapshot.value?.active.filter(row => row.phase =
       </div>
       <RequestTrend :samples="samples" />
       <DailyUsage :usage="usage" />
+      <dl v-if="accountActivity.length !== 1" class="account-activity">
+        <dt id="account-activity-label" title="各订阅账号当前占用的并发名额">
+          账号并发
+        </dt>
+        <dd
+          id="account-activity"
+          aria-labelledby="account-activity-label"
+          :tabindex="accountActivity.length ? 0 : undefined"
+        >
+          <span
+            v-for="({ label, count }, index) in accountActivity"
+            :key="index"
+            class="account-activity-item"
+          >
+            <span class="account-activity-name" :title="label">{{ label }}</span>
+            <strong>{{ count }}</strong>
+          </span>
+          <span v-if="!accountActivity.length">{{ EMPTY_VALUE }}</span>
+        </dd>
+      </dl>
     </section>
     <p v-if="rateWait" id="rate">
       处理中有 {{ rateWait }} 个请求在等待速率额度。
@@ -89,6 +103,13 @@ const rateWait = computed(() => snapshot.value?.active.filter(row => row.phase =
     </p>
     <div class="heading">
       <h2>请求明细</h2>
+      <p
+        v-if="status === 'error'"
+        id="error"
+        role="alert"
+      >
+        暂时无法读取 Magpie 网关，正在自动重试。
+      </p>
       <time id="updated" :datetime="updated?.toISOString()">{{ updated ? `${clock.format(updated)} 更新` : '' }}</time>
     </div>
     <RequestList
