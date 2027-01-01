@@ -1,4 +1,4 @@
-import type { FinishedRow, RequestRow, Snapshot } from './types.js'
+import type { AccountActivity, FinishedRow, GatewayAccount, RequestRow, Snapshot } from './types.js'
 
 interface GatewayRequest {
   agent?: unknown
@@ -15,7 +15,8 @@ interface ActiveRequest extends GatewayRequest {
 interface GatewayRoute extends GatewayRequest {
   id?: unknown
   time?: string
-  tries?: { queued?: number, start?: string }[]
+  tries?: { id?: string, queued?: number, start?: string }[]
+  order?: { id?: string, provider?: string, accountId?: string }[]
   ms?: number
   queued?: number
   done?: boolean
@@ -28,6 +29,7 @@ export interface GatewayCounts {
   requests?: unknown
   waiting?: unknown
   active?: ActiveRequest[]
+  data?: Record<string, { busy?: unknown }>
 }
 
 export interface GatewayTrace {
@@ -37,7 +39,9 @@ export interface GatewayTrace {
   routes?: GatewayRoute[]
 }
 
-type RouteTiming = { wait: number, attempt: number, end?: never } | (RequestRow & { end: number })
+type RouteTiming = (
+  { wait: number, attempt: number, end?: never } | (Omit<RequestRow, 'account'> & { end: number })
+) & { accountPin?: string }
 
 export function isCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
@@ -56,10 +60,14 @@ function fields(row: GatewayRequest) {
   }
 }
 
-// Keep only display fields. A trace can also contain account, session and prompt data.
+// Only use the attempted route's account. Other entries are routing candidates.
 function timing(route: GatewayRoute): RouteTiming | null {
   const tries = route.tries ?? []
   const last = tries.at(-1)
+  const chosen = last?.id && route.order?.find(item => item.id === last.id)
+  const accountPin = chosen && chosen.provider && chosen.accountId
+    ? `${chosen.provider}/${chosen.accountId}`
+    : undefined
   // route.queued can repeat the answering try. Previous tries may also have queued.
   const earlier = tries.slice(0, -1).reduce((sum, item) => sum + (item.queued ?? 0), 0)
   const wait = earlier + (last?.queued ?? route.queued ?? 0)
@@ -71,6 +79,7 @@ function timing(route: GatewayRoute): RouteTiming | null {
     return {
       wait,
       attempt: Date.parse(last?.start ?? ''),
+      accountPin,
     }
   }
   const phase = route.canceled || route.status === 499
@@ -85,14 +94,16 @@ function timing(route: GatewayRoute): RouteTiming | null {
     waitMs,
     runMs: ms - waitMs,
     end: start + ms,
+    accountPin,
   }
 }
 
-function activeRow(row: ActiveRequest, record: RouteTiming | undefined, now: number): RequestRow {
+function activeRow(row: ActiveRequest, record: RouteTiming | undefined, now: number, account = ''): RequestRow {
   const phase = text(row.phase)
   const waiting = phase === 'slot' || phase === 'rpm'
   const item: RequestRow = {
     ...fields(row),
+    account,
     phase,
     waitMs: null,
     runMs: null,
@@ -116,7 +127,7 @@ function activeRow(row: ActiveRequest, record: RouteTiming | undefined, now: num
   return item
 }
 
-function collectFinished(records: Map<number, RouteTiming>, active: ActiveRequest[], retainedIds: number[], now: number) {
+function collectFinished(records: Map<number, RouteTiming>, active: ActiveRequest[], retainedIds: number[], now: number, names: Map<string, string>) {
   const activeIds = new Set(active.map(row => row.route))
   const finished: FinishedRow[] = []
   const retained = new Set(retainedIds)
@@ -131,12 +142,36 @@ function collectFinished(records: Map<number, RouteTiming>, active: ActiveReques
       records.delete(id)
     }
     else if (!activeIds.has(id)) {
-      const { end, ...row } = item
-      finished.push({ ...row, remaining })
+      const { end, accountPin, ...row } = item
+      finished.push({ ...row, account: names.get(accountPin ?? '') ?? '', remaining })
     }
   }
   finished.sort((a, b) => b.remaining - a.remaining)
   return finished
+}
+
+function accountDetails(accounts: GatewayAccount[], data: GatewayCounts['data']) {
+  const names = new Map<string, string>()
+  const accountActivity: AccountActivity[] = []
+  for (const { provider, pin, label, user, kind } of accounts) {
+    let name = text(label).trim() || text(user).trim()
+    if (!name)
+      continue
+    // Some gateway labels append a bracketed plan to the login.
+    const address = name.split('[', 1)[0].trim()
+    if (/^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(address)) {
+      const characters = Array.from(address)
+      name = characters.length > 10
+        ? `${characters.slice(0, 10).join('')}...`
+        : address
+    }
+    names.set(pin, name)
+    const busy = kind === 'account' && user && data?.[`${provider}@${user}`]?.busy
+    if (isCount(busy) && busy > 0)
+      accountActivity.push({ label: name, count: busy })
+  }
+  accountActivity.sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+  return { names, accountActivity }
 }
 
 export function createMonitor() {
@@ -144,7 +179,7 @@ export function createMonitor() {
   let seq = 0
   return {
     get seq() { return seq },
-    snapshot({ requests, waiting, active }: GatewayCounts, trace: GatewayTrace | null): Snapshot {
+    snapshot({ requests, waiting, active, data }: GatewayCounts, trace: GatewayTrace | null, accounts: GatewayAccount[] = []): Snapshot {
       if (!isCount(requests) || !isCount(waiting) || waiting > requests || !Array.isArray(active)) {
         throw new Error('Invalid snapshot')
       }
@@ -162,14 +197,19 @@ export function createMonitor() {
             records.set(route.id, record)
         }
       }
-      const finished = collectFinished(records, active, trace?.ids ?? [], now)
-      const rows = active.map(row => activeRow(row, row.route === undefined
-        ? undefined
-        : records.get(row.route), now))
+      const { names, accountActivity } = accountDetails(accounts, data)
+      const finished = collectFinished(records, active, trace?.ids ?? [], now, names)
+      const rows = active.map((row) => {
+        const record = row.route === undefined
+          ? undefined
+          : records.get(row.route)
+        return activeRow(row, record, now, names.get(record?.accountPin ?? ''))
+      })
       return {
         requests,
         processing: requests - waiting,
         waiting,
+        accountActivity,
         active: rows,
         finished,
         available,

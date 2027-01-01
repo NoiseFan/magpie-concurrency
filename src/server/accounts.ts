@@ -1,28 +1,17 @@
-import type { AccountRow, ConcurrencyLimit } from './types.js'
+import type { AccountRow, ConcurrencyLimit, GatewayAccount } from './types.js'
 import { execFile } from 'node:child_process'
 import { isAbsolute } from 'node:path'
 import { env } from 'node:process'
 import { promisify } from 'node:util'
-import { read } from './gateway.js'
+import { readGatewayAccounts } from './gateway.js'
 import { isCount } from './timing.js'
-
-interface GatewayAccount {
-  provider: string
-  providerName?: string
-  id: string
-  user?: string
-  pin: string
-  kind: AccountRow['kind']
-  label: string
-  on: boolean
-}
 
 const execute = promisify(execFile)
 
 // The gateway includes idle accounts. Its "on" already combines both switches.
 async function enabled(gateway: URL, signal?: AbortSignal) {
-  const result = await read(new URL('accounts', gateway), signal) as { data: GatewayAccount[] }
-  const rows = result.data.filter(row => row.on === true
+  const accounts = await readGatewayAccounts(gateway, signal)
+  const rows = accounts.filter(row => row.on === true
     && (row.kind === 'account' || row.kind === 'key')
     && typeof row.label === 'string' && typeof row.id === 'string' && row.id
     && typeof row.provider === 'string' && row.provider
@@ -31,7 +20,7 @@ async function enabled(gateway: URL, signal?: AbortSignal) {
   // Magpie resolves a login or alias before a stable account ID. A different
   // account (even a disabled one) may be named exactly like this ID.
   return rows.map((row) => {
-    const collision = row.kind === 'account' && result.data.some(other =>
+    const collision = row.kind === 'account' && accounts.some(other =>
       other.provider === row.provider && other.pin !== row.pin
       && [other.user, other.label].some(name => name?.toLowerCase() === row.id.toLowerCase()))
     const ref = collision ? row.user : row.id

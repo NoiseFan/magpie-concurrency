@@ -33,6 +33,7 @@ const rows = computed(() => {
       cells: [
         row.agent || EMPTY_VALUE,
         row.model || EMPTY_VALUE,
+        row.account || EMPTY_VALUE,
         row.provider || EMPTY_VALUE,
         phase,
         estimate + formatDuration(row.waitMs),
@@ -62,6 +63,7 @@ const empty = computed(() => {
         <tr>
           <th>来源</th>
           <th>模型</th>
+          <th>账号</th>
           <th>提供商</th>
           <th>状态</th>
           <th title="等待并发名额和速率额度的时间">
@@ -82,7 +84,7 @@ const empty = computed(() => {
             v-for="(cell, column) in row.cells"
             :key="column"
             :title="cell"
-            :data-phase="column === 3 ? row.phase : null"
+            :data-phase="column === 4 ? row.phase : null"
           >
             {{ cell }}
           </td>
