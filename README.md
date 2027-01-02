@@ -5,10 +5,6 @@
   <a href="https://www.npmjs.com/package/magpie-concurrency"><img src="https://img.shields.io/npm/dm/magpie-concurrency" alt="npm downloads"></a>
 </p>
 
-<p align="center">
-  <a href="https://www.npmjs.com/package/magpie-concurrency"><img src="https://img.shields.io/npm/v/magpie-concurrency" alt="npm version"></a>
-  <a href="https://www.npmjs.com/package/magpie-concurrency"><img src="https://img.shields.io/npm/dm/magpie-concurrency" alt="npm downloads"></a>
-</p>
 
 在 Magpie 里查看正在处理和排队的请求，设置各账号的并发上限，跟踪最近 60 秒的并发变化，以及今天的响应速度和 Token 用量。
 
