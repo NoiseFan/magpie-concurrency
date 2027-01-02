@@ -1,4 +1,4 @@
-# Magpie 实时并发
+<h1 align="center">Magpie 实时并发</h1>
 
 <p align="center">
   <a href="https://www.npmjs.com/package/magpie-concurrency"><img src="https://img.shields.io/npm/v/magpie-concurrency" alt="npm version"></a>
